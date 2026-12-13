@@ -1,7 +1,9 @@
+import dataclasses
 from pathlib import Path
 
 from dbscout.data.example import DataSource, Example, Message
-from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig
+from dbscout.eval.run_dir import RunDir
+from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
 from dbscout.model_client import Completion, SamplingParams
 from tests.conftest import TINY_DB_ID
 
@@ -113,11 +115,15 @@ def test_record_converts_to_a_json_ready_dict(spider_db_root: Path) -> None:
 
     record = make_runner(model, spider_db_root).run(EXAMPLE)
 
-    assert record.to_dict() == {
+    as_dict = record.to_dict()
+    assert as_dict.pop("seconds") >= 0
+    assert as_dict == {
         "example_id": "tiny-0",
+        "difficulty": None,
         "reward": 1.0,
         "turns": 1,
         "tool_calls": 0,
+        "sql_errors": 0,
         "final_sql": COUNT_ORDERS,
         "answer_correct": True,
         "format_ok": True,
@@ -145,3 +151,33 @@ def test_no_solution_means_answer_not_correct(spider_db_root: Path) -> None:
     record = make_runner(model, spider_db_root, max_turns=1).run(EXAMPLE)
 
     assert record.answer_correct is False
+
+
+def test_counts_sql_calls_that_returned_errors(spider_db_root: Path) -> None:
+    model = ScriptedModel(
+        [
+            "<think>a</think><sql>SELECT nope FROM nowhere",
+            f"<think>b</think><sql>{COUNT_ORDERS}",
+            f"<think>c</think><solution>{COUNT_ORDERS}",
+        ]
+    )
+
+    record = make_runner(model, spider_db_root).run(EXAMPLE)
+
+    assert record.tool_calls == 2
+    assert record.sql_errors == 1
+
+
+def test_evaluate_skips_questions_already_recorded(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    second = dataclasses.replace(EXAMPLE, id="tiny-1")
+    run_dir = RunDir(tmp_path / "run", {"model": "scripted"})
+    run_dir.append({"example_id": "tiny-0", "reward": 1.0})
+    model = ScriptedModel([f"<think>t</think><solution>{COUNT_ORDERS}"])
+
+    records = evaluate([EXAMPLE, second], make_runner(model, spider_db_root), run_dir)
+
+    assert len(model.prompts) == 1
+    assert [r["example_id"] for r in records] == ["tiny-0", "tiny-1"]
+    assert [r["example_id"] for r in run_dir.load_records()] == ["tiny-0", "tiny-1"]
