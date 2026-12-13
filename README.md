@@ -4,6 +4,51 @@ Given a database it has never seen and a question, return the correct answer in 
 
 See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased build plan.
 
+## Setup
+
+**Requirements:** an Apple Silicon Mac (the baseline runs Qwen3-4B with MLX), [uv](https://docs.astral.sh/uv/), [just](https://just.systems/), and about 33 GB of free disk (32 GB of downloads plus 1 GB of headroom).
+
+```sh
+git clone https://github.com/abdurmasood/dbscout && cd dbscout
+just setup
+```
+
+`just setup` runs the steps below in order. Every step is safe to rerun: it skips anything already present and complete, and never downloads a file twice. Each recipe is one command, so you can run it without `just`.
+
+| Step | What it does | Without `just` |
+|---|---|---|
+| `just deps` | Installs the dependencies | `uv sync` |
+| `just disk` | Fails early if the disk can't hold what still has to be downloaded | `uv run python -m dbscout.setup disk` |
+| `just data` | Downloads SkyRL's questions and OmniSQL's databases (`data.zip`, 22.2 GB) | `uv run --with huggingface-hub==2.7.0 python -m dbscout.setup data` |
+| `just bird-dev` | Unzips only BIRD dev from `data.zip`, builds the database root SkyRL reads, and makes the databases read-only | `uv run python -m dbscout.setup bird-dev` |
+| `just model` | Downloads Qwen3-4B (8.1 GB) | `uv run --with huggingface-hub==2.7.0 python -m dbscout.setup model` |
+| `just check` | Runs the tests, then grades each BIRD dev question's correct SQL against itself and prints PASS or FAIL | `uv run pytest && uv run python -m dbscout.setup check` |
+
+`just check` expects 1,532 of the 1,534 questions to score 1.0. The other two, `bird-dev-518` and `bird-dev-701`, can't be scored: their correct SQL runs past SkyRL's 30 s grading timeout.
+
+**Where files go.** Set `DBSCOUT_DATA` to move the data folder, and `HF_HOME` to move the model.
+
+```
+$DBSCOUT_DATA                                 default ~/data/sql
+├── train.parquet, validation.parquet         SkyRL's questions
+└── db_files/
+    ├── data.zip                              OmniSQL's databases
+    ├── data/
+    │   ├── dev_bird.json                     BIRD dev schema text, from OmniSQL
+    │   └── bird/dev_20240627/                BIRD dev questions and databases
+    └── bird_dev_root/                        links to the dev databases; SkyRL's db_root
+
+~/.cache/huggingface/hub/models--Qwen--Qwen3-4B/   the model
+```
+
+**Pinned versions.** Every download is fixed to one commit, in [`src/dbscout/setup/pins.py`](src/dbscout/setup/pins.py):
+
+| Repo | Revision |
+|---|---|
+| [`NovaSky-AI/SkyRL-SQL-653-data-newfmt`](https://huggingface.co/datasets/NovaSky-AI/SkyRL-SQL-653-data-newfmt) (dataset) | `7e5e6655320dcc6cc476afe98acfa276aadf8854` |
+| [`seeklhy/OmniSQL-datasets`](https://huggingface.co/datasets/seeklhy/OmniSQL-datasets) (dataset) | `e1db8bb10ef11f92eacd8d87801d716ba0e9e9be` |
+| [`Qwen/Qwen3-4B`](https://huggingface.co/Qwen/Qwen3-4B) (model) | `1cfa9a7208912126459214e8b04321603b3df60c` |
+
 ## Behaviors to train (via RL)
 
 ```
