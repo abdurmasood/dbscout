@@ -39,7 +39,7 @@ class HubDownloader:
         self, repo: PinnedRepo, filenames: Sequence[str], local_dir: Path
     ) -> None:
         """Downloads files into local_dir with hf_hub_download."""
-        # Imported here: only the download steps need huggingface_hub (see justfile).
+        # Imported here so the other steps start without loading huggingface_hub.
         from huggingface_hub import hf_hub_download
 
         for filename in filenames:

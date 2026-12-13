@@ -19,9 +19,9 @@ just setup
 |---|---|---|
 | `just deps` | Installs the dependencies | `uv sync` |
 | `just disk` | Fails early if the disk can't hold what still has to be downloaded | `uv run python -m dbscout.setup disk` |
-| `just data` | Downloads SkyRL's questions and OmniSQL's databases (`data.zip`, 22.2 GB) | `uv run --with huggingface-hub==2.7.0 python -m dbscout.setup data` |
+| `just data` | Downloads SkyRL's questions and OmniSQL's databases (`data.zip`, 22.2 GB) | `uv run python -m dbscout.setup data` |
 | `just bird-dev` | Unzips only BIRD dev from `data.zip`, builds the database root SkyRL reads, and makes the databases read-only | `uv run python -m dbscout.setup bird-dev` |
-| `just model` | Downloads Qwen3-4B (8.1 GB) | `uv run --with huggingface-hub==2.7.0 python -m dbscout.setup model` |
+| `just model` | Downloads Qwen3-4B (8.1 GB) | `uv run python -m dbscout.setup model` |
 | `just check` | Runs the tests, then grades each BIRD dev question's correct SQL against itself and prints PASS or FAIL | `uv run pytest && uv run python -m dbscout.setup check` |
 
 `just check` expects 1,532 of the 1,534 questions to score 1.0. The other two, `bird-dev-518` and `bird-dev-701`, can't be scored: their correct SQL runs past SkyRL's 30 s grading timeout.

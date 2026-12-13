@@ -1,9 +1,6 @@
 # Setup for dbscout. Each recipe is one command, so you can run it without `just`.
 # Data goes to $DBSCOUT_DATA (default ~/data/sql); the model to the Hugging Face cache.
 
-# huggingface-hub is needed only to download, so it is not a project dependency.
-hub := "uv run --with huggingface-hub==2.7.0"
-
 # List the recipes
 default:
     @just --list
@@ -21,7 +18,7 @@ disk:
 
 # Download SkyRL's questions and OmniSQL's databases (data.zip, 22.2 GB)
 data:
-    {{hub}} python -m dbscout.setup data
+    uv run python -m dbscout.setup data
 
 # Unzip BIRD dev from data.zip and prepare its read-only database root for SkyRL
 bird-dev:
@@ -29,7 +26,7 @@ bird-dev:
 
 # Download Qwen3-4B (8.1 GB) into the Hugging Face cache
 model:
-    {{hub}} python -m dbscout.setup model
+    uv run python -m dbscout.setup model
 
 # Run the tests
 test:
