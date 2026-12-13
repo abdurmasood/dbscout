@@ -41,4 +41,4 @@ check: test
 
 # Serve Qwen3-4B with vLLM on a Linux GPU, for `dbscout eval --engine vllm`
 serve port="8000":
-    uv run --extra vllm vllm serve "$(uv run python -c 'from huggingface_hub import snapshot_download; print(snapshot_download("Qwen/Qwen3-4B", local_files_only=True))')" --served-model-name Qwen/Qwen3-4B --port {{port}}
+    uv run --extra vllm vllm serve "$(uv run python -c 'from dbscout.cli import model_snapshot; print(model_snapshot("Qwen/Qwen3-4B"))')" --served-model-name Qwen/Qwen3-4B --port {{port}}

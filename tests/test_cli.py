@@ -9,6 +9,7 @@ from dbscout.cli import (
     build_parser,
     check_args,
     main,
+    model_snapshot,
     needs_hash_seed,
     sha256_of,
     vllm_engine_info,
@@ -155,3 +156,22 @@ def test_vllm_engine_info_rejects_a_different_snapshot() -> None:
 
     with pytest.raises(ServedModelError, match="not snapshot"):
         vllm_engine_info(server, "Qwen/Qwen3-4B", SNAPSHOT, [])
+
+
+def test_model_snapshot_resolves_the_pinned_model_by_its_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `just model` downloads by commit, so the cache has no "main" ref to resolve.
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_snapshot_download(repo_id: str, revision: str | None, **_: Any) -> str:
+        calls.append((repo_id, revision))
+        return f"/hf/{revision}"
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot_download)
+
+    assert model_snapshot("Qwen/Qwen3-4B") == Path(
+        "/hf/1cfa9a7208912126459214e8b04321603b3df60c"
+    )
+    model_snapshot("someone/other-model")
+    assert calls[1] == ("someone/other-model", None)
