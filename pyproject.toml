@@ -16,6 +16,11 @@ dependencies = [
 [project.scripts]
 dbscout = "dbscout.cli:main"
 
+[project.optional-dependencies]
+vllm = [
+    "vllm>=0.35.0 ; sys_platform == 'linux'",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"
@@ -24,4 +29,13 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+]
+
+[tool.uv]
+# vllm caps transformers and numpy below the versions the Mac baseline ran with. The
+# lock is shared by every platform, so keep the Mac on its versions; only Linux takes
+# vllm's.
+constraint-dependencies = [
+    "numpy>=2.4.6 ; sys_platform == 'darwin'",
+    "transformers>=5.27.1 ; sys_platform == 'darwin'",
 ]
