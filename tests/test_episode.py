@@ -97,3 +97,49 @@ def test_episode_ends_when_max_turns_is_reached(spider_db_root: Path) -> None:
 def test_raises_when_database_is_missing(spider_db_root: Path) -> None:
     with pytest.raises(FileNotFoundError):
         Episode(make_example(db_id="does_not_exist"), db_root=spider_db_root)
+
+
+def test_model_sql_cannot_create_files_with_attach(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    created = tmp_path / "created_by_model.db"
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(
+        f"<think>t</think><sql>ATTACH DATABASE '{created}' AS other</sql>"
+    )
+
+    assert result.observation is not None
+    assert "not authorized" in result.observation
+    assert not created.exists()
+
+
+def test_model_solution_cannot_create_files_with_attach(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    created = tmp_path / "created_by_solution.db"
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(
+        f"<think>t</think><solution>ATTACH DATABASE '{created}' AS x</solution>"
+    )
+
+    assert result.reward == 0.0
+    assert not created.exists()
+
+
+def test_read_only_patch_leaves_skyrl_observation_text_unchanged(
+    spider_db_root: Path,
+) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(f"<think>t</think><sql>{COUNT_ORDERS}</sql>")
+
+    assert result.observation == (
+        "\n\n<observation> 0\n 5\n"
+        "<reminder>You have 4 turns left to complete the task.</reminder>"
+        "</observation>\n\n"
+    )

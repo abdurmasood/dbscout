@@ -4,15 +4,46 @@ We wrap SkyRL's environment instead of reimplementing it so evaluation sees exac
 what training sees: the same tags, observation text, turn limit and reward.
 """
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import skyrl_gym.envs.sql.utils as skyrl_reward
+import skyrl_gym.tools.sql as skyrl_tool
 from omegaconf import DictConfig
 from skyrl_gym.envs.sql.env import SQLEnv
 
 from dbscout.data.example import Example, Message
+from dbscout.env.sql_tool import connect_read_only
 
 DEFAULT_MAX_TURNS = 5  # SkyRL's own default
+
+
+class _ReadOnlySqlite3:
+    """Stands in for the sqlite3 module inside SkyRL.
+
+    SkyRL opens plain writable connections, both to run the model's exploration SQL
+    (tools/sql.py) and to grade its final answer (envs/sql/utils.py). Model SQL
+    reaches both, and ATTACH there creates files anywhere the process can write.
+    This makes every connection SkyRL opens read-only and authorizer-checked. Query
+    results are unchanged; only statements that could write now fail.
+    """
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(sqlite3, name)
+
+    @staticmethod
+    def connect(
+        database: str, *_args: Any, check_same_thread: bool = True, **_kwargs: Any
+    ) -> sqlite3.Connection:
+        return connect_read_only(Path(database), check_same_thread=check_same_thread)
+
+
+# Applied once at import. Safe because skyrl-gym is pinned to 0.4.0; recheck these
+# two modules' use of sqlite3.connect before changing that pin.
+skyrl_tool.sqlite3 = _ReadOnlySqlite3()
+skyrl_reward.sqlite3 = _ReadOnlySqlite3()
 
 
 @dataclass(frozen=True)

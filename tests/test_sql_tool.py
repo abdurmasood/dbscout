@@ -119,3 +119,27 @@ def test_allows_queries_the_agent_needs_to_explore(tiny_db: Path, query: str) ->
     output = run_sql(tiny_db, query)
 
     assert not output.startswith("ERROR:"), output
+
+
+@pytest.mark.parametrize(
+    "query", ["PRAGMA cache_size = 1", "PRAGMA journal_mode", "PRAGMA user_version"]
+)
+def test_rejects_pragmas_that_are_not_schema_introspection(
+    tiny_db: Path, query: str
+) -> None:
+    output = run_sql(tiny_db, query)
+
+    assert output.startswith("ERROR:")
+
+
+def test_rejects_values_too_large_to_hold_in_memory(tiny_db: Path) -> None:
+    output = run_sql(tiny_db, "SELECT randomblob(50000000)")
+
+    assert output.startswith("ERROR:")
+
+
+def test_caps_total_output_size(tiny_db: Path) -> None:
+    output = run_sql(tiny_db, "SELECT printf('%.5000c', 'x') FROM orders", max_rows=50)
+
+    assert len(output) <= 9_000 + 200
+    assert "(output truncated" in output

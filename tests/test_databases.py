@@ -42,3 +42,14 @@ def test_read_only_databases_reject_committed_writes(tmp_path: Path) -> None:
         connection.execute("DELETE FROM orders")
         connection.commit()
     connection.close()
+
+
+def test_read_only_follows_links_in_the_bird_dev_root(tmp_path: Path) -> None:
+    dev_databases = tmp_path / "dev_databases"
+    db_path = create_orders_db(dev_databases / "shop" / "shop.sqlite")
+    root = build_bird_dev_root(dev_databases, tmp_path / "bird_dev_root")
+
+    changed = make_databases_read_only(root)
+
+    assert changed == 1
+    assert not db_path.stat().st_mode & 0o222

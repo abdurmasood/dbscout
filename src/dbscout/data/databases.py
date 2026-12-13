@@ -1,5 +1,6 @@
 """Prepares database folders for SkyRL's text2sql environment."""
 
+import os
 import stat
 from pathlib import Path
 
@@ -37,20 +38,32 @@ def build_bird_dev_root(dev_databases_dir: Path, output_root: Path) -> Path:
 def make_databases_read_only(root: Path) -> int:
     """Removes write permission from every .sqlite file under root.
 
-    SkyRL opens databases writable and only rolls back, so a COMMIT in model SQL
-    could change them. SQLite opens a write-protected file read-only instead.
+    A second layer under the read-only connections: SQLite opens a write-protected
+    file read-only even if a connection asks for write access.
 
     Args:
-        root: Folder to search recursively.
+        root: Folder to search recursively. Symlinked folders are followed, so the
+            root from build_bird_dev_root works.
 
     Returns:
         How many files were changed.
     """
     write_bits = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
     changed = 0
-    for db_path in root.rglob("*.sqlite"):
+    for db_path in _find_sqlite_files(root):
         mode = db_path.stat().st_mode
         if mode & write_bits:
             db_path.chmod(mode & ~write_bits)
             changed += 1
     return changed
+
+
+def _find_sqlite_files(root: Path) -> set[Path]:
+    # Path.rglob does not follow symlinked folders before Python 3.13; os.walk can.
+    # resolve() deduplicates a file reached through more than one link.
+    return {
+        (Path(folder) / name).resolve()
+        for folder, _, names in os.walk(root, followlinks=True)
+        for name in names
+        if name.endswith(".sqlite")
+    }

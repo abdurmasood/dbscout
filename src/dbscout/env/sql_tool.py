@@ -18,15 +18,36 @@ _PROGRESS_CHECK_INTERVAL = 10_000
 
 # Everything a read query needs. All other actions are denied, including ATTACH and
 # VACUUM INTO: mode=ro protects only the main file, and those can write new files.
+# TRANSACTION is allowed because SkyRL wraps every query in BEGIN ... ROLLBACK.
 _ALLOWED_ACTIONS = frozenset(
     {
         sqlite3.SQLITE_SELECT,
         sqlite3.SQLITE_READ,
         sqlite3.SQLITE_FUNCTION,
         sqlite3.SQLITE_RECURSIVE,
-        sqlite3.SQLITE_PRAGMA,
+        sqlite3.SQLITE_TRANSACTION,
     }
 )
+
+# PRAGMAs are checked by name: only ones that describe the schema.
+_ALLOWED_PRAGMAS = frozenset(
+    {
+        "table_info",
+        "table_xinfo",
+        "table_list",
+        "index_list",
+        "index_info",
+        "index_xinfo",
+        "foreign_key_list",
+    }
+)
+
+# Largest string or blob a query may produce. Stops queries like randomblob(1e9)
+# from allocating huge values before the output cap ever applies.
+_MAX_VALUE_BYTES = 1_000_000
+
+# Matches SkyRL's 9000-character observation threshold.
+_MAX_OUTPUT_CHARS = 9_000
 
 
 def run_sql(
@@ -50,7 +71,8 @@ def run_sql(
         raise FileNotFoundError(f"Database not found: {db_path}")
 
     deadline = time.monotonic() + timeout_s
-    with closing(_connect_read_only(db_path)) as connection:
+    with closing(connect_read_only(db_path)) as connection:
+        connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _MAX_VALUE_BYTES)
         connection.set_progress_handler(
             lambda: int(time.monotonic() > deadline), _PROGRESS_CHECK_INTERVAL
         )
@@ -63,18 +85,48 @@ def run_sql(
                 return f"ERROR: query timed out after {timeout_s:g}s"
             return f"ERROR: {error}"
 
-    return _format_table(column_names, rows, max_rows)
+    return _cap_output(_format_table(column_names, rows, max_rows))
 
 
-def _connect_read_only(db_path: Path) -> sqlite3.Connection:
-    # mode=ro makes SQLite refuse writes to this file; the authorizer blocks the rest.
-    connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+def connect_read_only(
+    db_path: Path, check_same_thread: bool = True
+) -> sqlite3.Connection:
+    """Opens a SQLite connection that can only read.
+
+    mode=ro makes SQLite refuse writes to this file; the authorizer blocks
+    everything else that could write, such as ATTACH creating new files.
+
+    Args:
+        db_path: Path to the database file.
+        check_same_thread: Passed to sqlite3.connect.
+
+    Returns:
+        The connection.
+    """
+    connection = sqlite3.connect(
+        f"{db_path.resolve().as_uri()}?mode=ro",
+        uri=True,
+        check_same_thread=check_same_thread,
+    )
     connection.set_authorizer(_authorize_read_only)
     return connection
 
 
-def _authorize_read_only(action: int, *_details: str | None) -> int:
-    return sqlite3.SQLITE_OK if action in _ALLOWED_ACTIONS else sqlite3.SQLITE_DENY
+def _authorize_read_only(action: int, name: str | None, *_details: str | None) -> int:
+    if action == sqlite3.SQLITE_PRAGMA:
+        allowed = name is not None and name.lower() in _ALLOWED_PRAGMAS
+    else:
+        allowed = action in _ALLOWED_ACTIONS
+    return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
+
+
+def _cap_output(text: str) -> str:
+    if len(text) <= _MAX_OUTPUT_CHARS:
+        return text
+    return (
+        text[:_MAX_OUTPUT_CHARS]
+        + f"\n(output truncated at {_MAX_OUTPUT_CHARS} characters)"
+    )
 
 
 def _format_table(
