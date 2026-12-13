@@ -100,6 +100,8 @@ Prove the training setup works before changing anything.
 | `train.parquet`: 653 rows, all SynSQL. `validation.parquet`: 1,034 rows, all Spider dev | P1's reference comparison is on Spider dev, not BIRD |
 | The system message keeps `{db_details}` placeholders unfilled; the values go in the user message | Copy it exactly; this is the format training used |
 | Some correct SQL depends on the current date (`strftime('now')`) | Expected results drift over time; filter these in P3 |
+| BIRD dev hints go in the `{external_knowledge}` slot (132 of 653 SkyRL training rows use that slot); OmniSQL instead merges them into the question | We follow SkyRL's slot, since that's what training sees |
+| 1,532 of 1,534 BIRD dev correct queries score 1.0 against themselves. `bird-dev-518` and `bird-dev-701` run for over 60 s and exceed SkyRL's 30 s grading timeout. | Best possible BIRD dev score in this setup is 99.87%; report scores against this ceiling |
 
 ## Open questions (resolve before P1)
 
