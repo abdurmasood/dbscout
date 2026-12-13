@@ -26,7 +26,9 @@ class MlxModel:
 
     def complete(self, prompt: str, params: SamplingParams) -> Completion:
         """Continues prompt, stopping at the first stop string or max_tokens."""
-        sampler = make_sampler(temp=params.temperature, top_p=params.top_p)
+        sampler = make_sampler(
+            temp=params.temperature, top_p=params.top_p, top_k=params.top_k
+        )
         responses = stream_generate(
             self._model,
             self._tokenizer,
