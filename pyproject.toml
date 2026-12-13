@@ -9,9 +9,6 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "skyrl-gym==0.4.0",
-    "torch>=2.15.0",
-    "torchaudio>=2.11.1",
-    "torchvision>=0.29.2",
 ]
 
 [build-system]
