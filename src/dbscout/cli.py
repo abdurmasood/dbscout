@@ -20,6 +20,7 @@ from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
 from dbscout.model_client import CompletionModel, ModelClient, SamplingParams
+from dbscout.setup.pins import QWEN3_4B
 
 DEFAULT_MODEL = "Qwen/Qwen3-4B"
 DEFAULT_SERVER_URL = "http://127.0.0.1:8000"
@@ -121,7 +122,7 @@ def _run_eval(args: argparse.Namespace) -> int:
     dev_dir = args.data_root / _BIRD_DEV
     omnisql_json = args.data_root / "dev_bird.json"
     examples = load_bird_dev(dev_dir / "dev.json", omnisql_json, limit=args.limit)
-    model_path = _model_snapshot(args.model)
+    model_path = model_snapshot(args.model)
     client = ModelClient(args.server_url, args.model)
     engine = (
         vllm_engine_info(client, args.model, model_path, _gpu_names())
@@ -215,11 +216,16 @@ def _build_runner(
     return EpisodeRunner(model, render, config)
 
 
-def _model_snapshot(model: str) -> Path:
-    # Resolve to the exact downloaded snapshot so the recorded revision is what runs.
+def model_snapshot(model: str) -> Path:
+    """Returns the local snapshot folder of model, so the recorded revision is what runs.
+
+    The pinned model resolves to its pinned commit: `just model` downloads by commit,
+    which leaves no "main" ref in the cache to resolve. Other models resolve "main".
+    """
     from huggingface_hub import snapshot_download
 
-    return Path(snapshot_download(model, local_files_only=True))
+    revision = QWEN3_4B.revision if model == QWEN3_4B.repo_id else None
+    return Path(snapshot_download(model, revision=revision, local_files_only=True))
 
 
 def _run_config(
