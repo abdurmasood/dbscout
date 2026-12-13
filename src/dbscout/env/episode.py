@@ -13,6 +13,7 @@ import skyrl_gym.envs.sql.utils as skyrl_reward
 import skyrl_gym.tools.sql as skyrl_tool
 from omegaconf import DictConfig
 from skyrl_gym.envs.sql.env import SQLEnv
+from skyrl_gym.envs.sql.utils import calculate_reward_single, verify_format_and_extract
 
 from dbscout.data.example import Example, Message
 from dbscout.env.sql_tool import connect_read_only
@@ -103,3 +104,21 @@ class Episode:
             done=output["done"],
             reward=float(output["reward"]),
         )
+
+    def answer_matches(self, sql: str) -> bool:
+        """Whether sql returns the same results as the correct SQL, ignoring format.
+
+        Uses SkyRL's own grader on a minimal well-formed answer, so the comparison
+        rules (row order ignored, column order kept, 30 s limit) match SkyRL's score.
+        """
+        well_formed = f"<think>.</think><solution>{sql}</solution>"
+        reward = calculate_reward_single(
+            well_formed, self._example.gold_sql, self._env.db_file
+        )
+        return reward == 1.0
+
+    @staticmethod
+    def format_ok(transcript: str) -> bool:
+        """Whether transcript follows SkyRL's tag rules (<think>, one <solution>...)."""
+        is_valid, *_ = verify_format_and_extract(transcript)
+        return bool(is_valid)

@@ -36,6 +36,10 @@ See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased bu
 
 Measure base Qwen3-4B on BIRD dev first. Every improvement after that is judged against that number.
 
+## Acknowledgements
+
+- **[SkyRL](https://github.com/NovaSky-AI/SkyRL)** (NovaSky-AI, Apache-2.0): the RL framework and the `text2sql` environment dbscout evaluates and trains in. The agent's system prompt (`src/dbscout/data/skyrl_system_prompt.txt`) is copied unchanged from SkyRL's dataset [NovaSky-AI/SkyRL-SQL-653-data-newfmt](https://huggingface.co/datasets/NovaSky-AI/SkyRL-SQL-653-data-newfmt). See [its source note](src/dbscout/data/skyrl_system_prompt.SOURCE.md).
+
 
 
 &nbsp;

@@ -143,3 +143,25 @@ def test_read_only_patch_leaves_skyrl_observation_text_unchanged(
         "<reminder>You have 4 turns left to complete the task.</reminder>"
         "</observation>\n\n"
     )
+
+
+def test_answer_matches_when_results_equal_the_correct_results(
+    spider_db_root: Path,
+) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+
+    assert episode.answer_matches("SELECT COUNT(id) FROM orders") is True
+    assert episode.answer_matches("SELECT COUNT(*) FROM orders WHERE id > 1") is False
+    assert episode.answer_matches("SELECT nonsense FROM nowhere") is False
+
+
+@pytest.mark.parametrize(
+    ("transcript", "expected"),
+    [
+        (f"<think>t</think><solution>{COUNT_ORDERS}</solution>", True),
+        (f"<solution>{COUNT_ORDERS}</solution>", False),
+        ("<think>t</think><sql>SELECT 1</sql>", False),
+    ],
+)
+def test_format_ok_applies_skyrls_format_rules(transcript: str, expected: bool) -> None:
+    assert Episode.format_ok(transcript) is expected
