@@ -1,0 +1,99 @@
+from pathlib import Path
+
+import pytest
+
+from dbscout.data.example import DataSource, Example
+from dbscout.env.episode import Episode
+from tests.conftest import TINY_DB_ID
+
+COUNT_ORDERS = "SELECT COUNT(*) FROM orders"
+
+
+def make_example(gold_sql: str = COUNT_ORDERS, db_id: str = TINY_DB_ID) -> Example:
+    return Example(
+        id="tiny-0",
+        db_id=db_id,
+        data_source=DataSource.SPIDER,
+        question="How many orders are there?",
+        gold_sql=gold_sql,
+        prompt=(
+            {"role": "system", "content": "You write SQL."},
+            {"role": "user", "content": "How many orders are there?"},
+        ),
+    )
+
+
+def test_reset_returns_the_example_prompt(spider_db_root: Path) -> None:
+    example = make_example()
+    episode = Episode(example, db_root=spider_db_root)
+
+    assert episode.reset() == list(example.prompt)
+
+
+def test_sql_action_returns_result_as_observation_and_continues(
+    spider_db_root: Path,
+) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(
+        "<think>Check statuses.</think><sql>SELECT DISTINCT status FROM orders</sql>"
+    )
+
+    assert result.done is False
+    assert result.reward == 0.0
+    assert result.observation is not None
+    assert "<observation>" in result.observation
+    assert "CANCELED" in result.observation
+
+
+def test_correct_solution_ends_episode_with_reward_one(spider_db_root: Path) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(
+        f"<think>Count rows.</think><solution>{COUNT_ORDERS}</solution>"
+    )
+
+    assert result.done is True
+    assert result.reward == 1.0
+    assert result.observation is None
+
+
+def test_wrong_solution_scores_zero(spider_db_root: Path) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(
+        "<think>Count shipped.</think>"
+        "<solution>SELECT COUNT(*) FROM orders WHERE status = 'SHIPPED'</solution>"
+    )
+
+    assert result.done is True
+    assert result.reward == 0.0
+
+
+def test_solution_without_think_block_scores_minus_one(spider_db_root: Path) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root)
+    episode.reset()
+
+    result = episode.step(f"<solution>{COUNT_ORDERS}</solution>")
+
+    assert result.reward == -1.0
+
+
+def test_episode_ends_when_max_turns_is_reached(spider_db_root: Path) -> None:
+    episode = Episode(make_example(), db_root=spider_db_root, max_turns=2)
+    episode.reset()
+
+    first = episode.step("<think>Look.</think><sql>SELECT 1</sql>")
+    second = episode.step("<think>Look again.</think><sql>SELECT 2</sql>")
+
+    assert first.done is False
+    assert second.done is True
+    assert second.reward == -1.0
+
+
+def test_raises_when_database_is_missing(spider_db_root: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        Episode(make_example(db_id="does_not_exist"), db_root=spider_db_root)

@@ -1,0 +1,25 @@
+[project]
+name = "dbscout"
+version = "0.1.0"
+description = "A small agent that explores a database with SQL before answering questions about it."
+readme = "README.md"
+authors = [
+    { name = "Abdur Rafey Masood", email = "34139475+abdurmasood@users.noreply.github.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "skyrl-gym==0.4.0",
+    "torch>=2.15.0",
+    "torchaudio>=2.11.1",
+    "torchvision>=0.29.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
