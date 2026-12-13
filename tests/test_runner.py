@@ -1,10 +1,13 @@
 import dataclasses
+import threading
 from pathlib import Path
+
+import pytest
 
 from dbscout.data.example import DataSource, Example, Message
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
-from dbscout.model_client import Completion, SamplingParams
+from dbscout.model_client import Completion, ModelEndpointError, SamplingParams
 from tests.conftest import TINY_DB_ID
 
 COUNT_ORDERS = "SELECT COUNT(*) FROM orders"
@@ -181,3 +184,108 @@ def test_evaluate_skips_questions_already_recorded(
     assert len(model.prompts) == 1
     assert [r["example_id"] for r in records] == ["tiny-0", "tiny-1"]
     assert [r["example_id"] for r in run_dir.load_records()] == ["tiny-0", "tiny-1"]
+
+
+class ConcurrentModel:
+    """Answers every question correctly; thread-safe, like a model server client.
+
+    Each call waits at a barrier sized to the expected number of calls in flight,
+    so a run that sends fewer at once fails instead of passing by luck.
+    """
+
+    def __init__(self, in_flight: int, fail_on: str | None = None) -> None:
+        self._barrier = threading.Barrier(in_flight, timeout=5)
+        self._fail_on = fail_on
+        self._lock = threading.Lock()
+        self.prompts: list[str] = []
+
+    def complete(self, prompt: str, params: SamplingParams) -> Completion:
+        with self._lock:
+            self.prompts.append(prompt)
+        self._barrier.wait()
+        if self._fail_on is not None and self._fail_on in prompt:
+            raise ModelEndpointError("server went away")
+        return Completion(
+            text=f"<think>t</think><solution>{COUNT_ORDERS}", finish_reason="stop"
+        )
+
+
+def make_examples(count: int) -> list[Example]:
+    return [
+        dataclasses.replace(
+            EXAMPLE,
+            id=f"tiny-{index}",
+            prompt=({"role": "user", "content": f"How many orders? q{index}"},),
+        )
+        for index in range(count)
+    ]
+
+
+def test_evaluate_runs_questions_at_once_and_saves_each_once(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    examples = make_examples(4)
+    run_dir = RunDir(tmp_path / "run", {"model": "scripted"})
+    seen: list[str] = []
+
+    records = evaluate(
+        examples,
+        make_runner(ConcurrentModel(in_flight=4), spider_db_root),
+        run_dir,
+        on_record=lambda record: seen.append(record.example_id),
+        concurrency=4,
+    )
+
+    assert sorted(r["example_id"] for r in records) == [e.id for e in examples]
+    assert all(r["reward"] == 1.0 for r in records)
+    assert sorted(seen) == [e.id for e in examples]
+
+
+def test_concurrent_evaluate_skips_questions_already_recorded(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    examples = make_examples(3)
+    run_dir = RunDir(tmp_path / "run", {"model": "scripted"})
+    run_dir.append({"example_id": "tiny-0", "reward": 1.0})
+    model = ConcurrentModel(in_flight=2)
+
+    records = evaluate(
+        examples, make_runner(model, spider_db_root), run_dir, concurrency=2
+    )
+
+    assert len(model.prompts) == 2
+    assert sorted(r["example_id"] for r in records) == ["tiny-0", "tiny-1", "tiny-2"]
+
+
+def test_concurrent_evaluate_stops_at_a_failure_and_resumes_cleanly(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    examples = make_examples(2)
+    run_dir = RunDir(tmp_path / "run", {"model": "scripted"})
+    failing = ConcurrentModel(in_flight=2, fail_on="q1")
+
+    with pytest.raises(ModelEndpointError):
+        evaluate(examples, make_runner(failing, spider_db_root), run_dir, concurrency=2)
+
+    assert {r["example_id"] for r in run_dir.load_records()} <= {"tiny-0"}
+    records = evaluate(
+        examples,
+        make_runner(ConcurrentModel(in_flight=1), spider_db_root),
+        run_dir,
+        concurrency=2,
+    )
+    assert sorted(r["example_id"] for r in records) == ["tiny-0", "tiny-1"]
+
+
+def test_evaluate_rejects_concurrency_below_one(
+    spider_db_root: Path, tmp_path: Path
+) -> None:
+    run_dir = RunDir(tmp_path / "run", {"model": "scripted"})
+
+    with pytest.raises(ValueError, match="at least 1"):
+        evaluate(
+            [EXAMPLE],
+            make_runner(ScriptedModel([]), spider_db_root),
+            run_dir,
+            concurrency=0,
+        )

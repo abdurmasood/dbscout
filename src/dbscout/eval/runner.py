@@ -8,7 +8,8 @@ appended to the transcript, and the model continues from the end.
 import dataclasses
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -74,7 +75,7 @@ class EpisodeRecord:
 
 
 class EpisodeRunner:
-    """Runs questions one at a time against a model."""
+    """Runs questions against a model; thread-safe if the model is."""
 
     def __init__(
         self,
@@ -136,6 +137,7 @@ def evaluate(
     runner: EpisodeRunner,
     run_dir: RunDir,
     on_record: Callable[[EpisodeRecord], None] | None = None,
+    concurrency: int = 1,
 ) -> list[dict[str, Any]]:
     """Runs every example not yet recorded in run_dir, saving each record at once.
 
@@ -144,19 +146,48 @@ def evaluate(
         runner: Runs one question.
         run_dir: Where records are saved; questions already there are skipped.
         on_record: Called after each new record is saved, e.g. to show progress.
+        concurrency: Questions in flight at once. Above 1, records are saved in
+            the order questions finish, and the runner's model must be thread-safe.
 
     Returns:
         All records in run_dir, including ones from earlier, interrupted attempts.
+
+    Raises:
+        ValueError: If concurrency is below 1.
     """
+    if concurrency < 1:
+        raise ValueError(f"concurrency must be at least 1, got {concurrency}")
     done = {record["example_id"] for record in run_dir.load_records()}
-    for example in examples:
-        if example.id in done:
-            continue
-        record = runner.run(example)
+    todo = [example for example in examples if example.id not in done]
+    run_all = _run_in_order if concurrency == 1 else _run_in_threads
+    for record in run_all(runner, todo, concurrency):
         run_dir.append(record.to_dict())
         if on_record is not None:
             on_record(record)
     return run_dir.load_records()
+
+
+def _run_in_order(
+    runner: EpisodeRunner, examples: list[Example], _concurrency: int
+) -> Iterator[EpisodeRecord]:
+    # In the caller's thread: MLX models only run on the thread that loaded them.
+    for example in examples:
+        yield runner.run(example)
+
+
+def _run_in_threads(
+    runner: EpisodeRunner, examples: list[Example], concurrency: int
+) -> Iterator[EpisodeRecord]:
+    # Threads suffice: episodes wait on the model server and on SQLite, which both
+    # release the GIL. The first failure stops the run; queued questions are dropped
+    # and questions in flight finish unrecorded, to be rerun on resume.
+    pool = ThreadPoolExecutor(max_workers=concurrency)
+    try:
+        futures = [pool.submit(runner.run, example) for example in examples]
+        for future in as_completed(futures):
+            yield future.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def _restore_stop_tag(text: str) -> str:

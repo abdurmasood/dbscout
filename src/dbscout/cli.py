@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +19,33 @@ from dbscout.data.databases import build_bird_dev_root
 from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
-from dbscout.model_client import SamplingParams
+from dbscout.model_client import CompletionModel, ModelClient, SamplingParams
 
 DEFAULT_MODEL = "Qwen/Qwen3-4B"
+DEFAULT_SERVER_URL = "http://127.0.0.1:8000"
 DEFAULT_DATA_ROOT = Path.home() / "data" / "sql" / "db_files" / "data"
 DEFAULT_RUN_DIR = Path("runs") / "qwen3-4b-bird-dev"
 _BIRD_DEV = Path("bird") / "dev_20240627"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SYSTEM_PROMPT = Path(__file__).parent / "data" / "skyrl_system_prompt.txt"
+
+
+class Engine(StrEnum):
+    """What runs the model."""
+
+    MLX = "mlx"  # In this process, on Apple Silicon.
+    VLLM = "vllm"  # A vLLM server's OpenAI-style API, on a GPU machine.
+
+
+# Packages in this process whose versions the manifest records, per engine.
+_CLIENT_PACKAGES = {
+    Engine.MLX: ("skyrl-gym", "mlx-lm", "mlx", "transformers"),
+    Engine.VLLM: ("skyrl-gym", "transformers"),
+}
+
+
+class ServedModelError(RuntimeError):
+    """The model server is not serving the model snapshot this run records."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -38,7 +58,30 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     run.add_argument("--max-turns", type=int, default=5)
     run.add_argument("--limit", type=int, default=None, help="First N questions.")
+    run.add_argument("--engine", type=Engine, choices=list(Engine), default=Engine.MLX)
+    run.add_argument(
+        "--server-url", default=DEFAULT_SERVER_URL, help="vLLM server (--engine vllm)."
+    )
+    run.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Questions in flight at once; above 1 needs --engine vllm.",
+    )
     return parser
+
+
+def check_args(args: argparse.Namespace) -> None:
+    """Rejects option combinations that cannot run.
+
+    Raises:
+        ValueError: If concurrency is below 1, or above 1 without vLLM. MLX runs
+            one generation at a time on the thread that loaded the model.
+    """
+    if args.concurrency < 1:
+        raise ValueError("--concurrency must be at least 1")
+    if args.concurrency > 1 and args.engine is not Engine.VLLM:
+        raise ValueError("--concurrency above 1 needs --engine vllm")
 
 
 def needs_hash_seed(env: Mapping[str, str]) -> bool:
@@ -62,7 +105,12 @@ def sha256_of(path: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the dbscout command."""
     argv = sys.argv[1:] if argv is None else argv
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        check_args(args)
+    except ValueError as error:
+        parser.error(str(error))
     if needs_hash_seed(os.environ):
         env = {**os.environ, "PYTHONHASHSEED": "0"}
         os.execve(sys.executable, [sys.executable, "-m", "dbscout.cli", *argv], env)
@@ -74,21 +122,31 @@ def _run_eval(args: argparse.Namespace) -> int:
     omnisql_json = args.data_root / "dev_bird.json"
     examples = load_bird_dev(dev_dir / "dev.json", omnisql_json, limit=args.limit)
     model_path = _model_snapshot(args.model)
+    client = ModelClient(args.server_url, args.model)
+    engine = (
+        vllm_engine_info(client, args.model, model_path, _gpu_names())
+        if args.engine is Engine.VLLM
+        else {"name": Engine.MLX.value}
+    )
     config = _run_config(args, model_path, [dev_dir / "dev.json", omnisql_json])
-    run_dir = RunDir(args.run_dir, config)
+    run_dir = RunDir(args.run_dir, config | {"engine": engine})
 
     db_root = args.run_dir / "db_root"
     if not db_root.exists():
         build_bird_dev_root(dev_dir / "dev_databases", db_root)
 
+    model = client if args.engine is Engine.VLLM else _mlx_model(model_path)
     runner = _build_runner(
-        model_path, RunConfig(db_root=db_root, max_turns=args.max_turns)
+        model, model_path, RunConfig(db_root=db_root, max_turns=args.max_turns)
     )
     progress = _Progress(total=len(examples), done=len(run_dir.load_records()))
     print(
         f"run: {args.run_dir}  questions: {len(examples)}  already done: {progress.done}"
+        f"  engine: {args.engine}  concurrency: {args.concurrency}"
     )
-    records = evaluate(examples, runner, run_dir, on_record=progress)
+    records = evaluate(
+        examples, runner, run_dir, on_record=progress, concurrency=args.concurrency
+    )
 
     summary = summarize(records)
     (args.run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -96,11 +154,56 @@ def _run_eval(args: argparse.Namespace) -> int:
     return 0
 
 
-def _build_runner(model_path: Path, config: RunConfig) -> EpisodeRunner:
-    # Imported here: mlx only installs on Apple Silicon, and loading takes a while.
-    from transformers import AutoTokenizer
+def vllm_engine_info(
+    client: ModelClient, model: str, model_path: Path, gpus: list[str]
+) -> dict[str, Any]:
+    """Describes the vLLM server for the manifest, after checking what it serves.
 
+    Args:
+        client: Talks to the server.
+        model: The name requests use; the server must serve it under this name.
+        model_path: The local snapshot this run records as model_revision.
+        gpus: GPU names on this machine, which the server is assumed to share.
+
+    Raises:
+        ServedModelError: If the server does not serve model, or serves it from a
+            different snapshot.
+    """
+    served = {entry["id"]: entry for entry in client.get("/v1/models")["data"]}
+    if model not in served:
+        raise ServedModelError(f"server serves {sorted(served)}, not {model}")
+    root = Path(served[model]["root"])
+    if root.name != model_path.name:
+        raise ServedModelError(f"server serves {root}, not snapshot {model_path}")
+    return {
+        "name": Engine.VLLM.value,
+        "version": client.get("/version")["version"],
+        "max_model_len": served[model].get("max_model_len"),
+        "gpus": gpus,
+    }
+
+
+def _gpu_names() -> list[str]:
+    output = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [line.strip() for line in output.splitlines() if line.strip()]
+
+
+def _mlx_model(model_path: Path) -> CompletionModel:
+    # Imported here: mlx only installs on Apple Silicon, and loading takes a while.
     from dbscout.mlx_model import MlxModel
+
+    return MlxModel(str(model_path))
+
+
+def _build_runner(
+    model: CompletionModel, model_path: Path, config: RunConfig
+) -> EpisodeRunner:
+    from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(model_path)
 
@@ -109,7 +212,7 @@ def _build_runner(model_path: Path, config: RunConfig) -> EpisodeRunner:
             messages, tokenize=False, add_generation_prompt=True
         )
 
-    return EpisodeRunner(MlxModel(str(model_path)), render, config)
+    return EpisodeRunner(model, render, config)
 
 
 def _model_snapshot(model: str) -> Path:
@@ -131,7 +234,7 @@ def _run_config(
         "system_prompt_sha256": sha256_of(_SYSTEM_PROMPT),
         "versions": {
             name: importlib.metadata.version(name)
-            for name in ("skyrl-gym", "mlx-lm", "mlx", "transformers")
+            for name in _CLIENT_PACKAGES[args.engine]
         },
         "sampling": vars(SamplingParams()) | {"stop": list(SamplingParams().stop)},
         "max_turns": args.max_turns,

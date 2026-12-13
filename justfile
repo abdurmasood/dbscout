@@ -35,3 +35,10 @@ test:
 # Run the tests, then score BIRD dev's correct SQL against itself
 check: test
     uv run python -m dbscout.setup check
+
+# No --reasoning-parser: it would move <think> text out of the completion, and
+# SkyRL's grader needs it in the transcript.
+
+# Serve Qwen3-4B with vLLM on a Linux GPU, for `dbscout eval --engine vllm`
+serve port="8000":
+    uv run --extra vllm vllm serve "$(uv run python -c 'from huggingface_hub import snapshot_download; print(snapshot_download("Qwen/Qwen3-4B", local_files_only=True))')" --served-model-name Qwen/Qwen3-4B --port {{port}}

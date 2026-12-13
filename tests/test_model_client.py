@@ -22,6 +22,7 @@ class FakeCompletionsServer:
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.status = 200
+        self.get_replies: dict[str, dict[str, Any]] = {}
         self.reply: dict[str, Any] = {
             "choices": [
                 {"text": "<think>t</think><sql>SELECT 1", "finish_reason": "stop"}
@@ -33,7 +34,13 @@ class FakeCompletionsServer:
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 fake.requests.append((self.path, json.loads(body)))
-                payload = json.dumps(fake.reply).encode()
+                self._send(fake.reply)
+
+            def do_GET(self) -> None:
+                self._send(fake.get_replies.get(self.path, {}))
+
+            def _send(self, reply: dict[str, Any]) -> None:
+                payload = json.dumps(reply).encode()
                 self.send_response(fake.status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(payload)))
@@ -74,10 +81,39 @@ def test_sends_prompt_and_sampling_params_to_completions_endpoint(
                 "max_tokens": 100,
                 "temperature": 0.6,
                 "top_p": 0.95,
+                "top_k": 0,
                 "stop": ["</sql>", "</solution>"],
             },
         )
     ]
+
+
+def test_sends_top_k_so_the_server_cannot_fill_in_its_own(
+    fake_server: FakeCompletionsServer,
+) -> None:
+    # vLLM would otherwise take top_k=20 from Qwen3's generation_config.json.
+    client = ModelClient(fake_server.url, model="qwen")
+
+    client.complete("PROMPT", SamplingParams())
+
+    assert fake_server.requests[0][1]["top_k"] == 0
+
+
+def test_get_returns_the_json_at_a_path(fake_server: FakeCompletionsServer) -> None:
+    fake_server.get_replies["/version"] = {"version": "0.35.0"}
+    client = ModelClient(fake_server.url, model="qwen")
+
+    assert client.get("/version") == {"version": "0.35.0"}
+
+
+def test_get_raises_when_server_returns_an_error_status(
+    fake_server: FakeCompletionsServer,
+) -> None:
+    fake_server.status = 404
+    client = ModelClient(fake_server.url, model="qwen")
+
+    with pytest.raises(ModelEndpointError, match="/version returned HTTP 404"):
+        client.get("/version")
 
 
 def test_returns_generated_text_and_finish_reason(

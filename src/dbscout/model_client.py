@@ -22,12 +22,15 @@ class SamplingParams:
         max_tokens: Most tokens generated per turn (SkyRL: max_generate_length=3000).
         temperature: SkyRL: 0.6.
         top_p: SkyRL: 0.95.
+        top_k: 0 means off. Sent explicitly because vLLM otherwise takes Qwen3's
+            generation_config.json value (20), while MLX's sampler keeps it off.
         stop: Generation pauses after a tool call or a final answer.
     """
 
     max_tokens: int = 3000
     temperature: float = 0.6
     top_p: float = 0.95
+    top_k: int = 0
     stop: tuple[str, ...] = ("</sql>", "</solution>")
 
 
@@ -60,7 +63,7 @@ class ModelClient:
             model: Model name the server should use.
             timeout_s: Seconds to wait for one completion.
         """
-        self._url = f"{base_url.rstrip('/')}/v1/completions"
+        self._base_url = base_url.rstrip("/")
         self._model = model
         self._timeout_s = timeout_s
 
@@ -77,30 +80,40 @@ class ModelClient:
             "max_tokens": params.max_tokens,
             "temperature": params.temperature,
             "top_p": params.top_p,
+            "top_k": params.top_k,
             "stop": list(params.stop),
         }
-        choices = self._post(body).get("choices") or [{}]
+        choices = self._request("/v1/completions", body).get("choices") or [{}]
         if "text" not in choices[0]:
-            raise ModelEndpointError(f"unexpected response from {self._url}")
+            raise ModelEndpointError(
+                f"unexpected response from {self._base_url}/v1/completions"
+            )
         return Completion(
             text=choices[0]["text"], finish_reason=choices[0].get("finish_reason")
         )
 
-    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
+    def get(self, path: str) -> dict[str, Any]:
+        """Returns the JSON at path on the server, e.g. vLLM's /version.
+
+        Raises:
+            ModelEndpointError: If the server is unreachable or returns an error.
+        """
+        return self._request(path, body=None)
+
+    def _request(self, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
+        url = f"{self._base_url}{path}"
         request = urllib.request.Request(
-            self._url,
-            data=json.dumps(body).encode(),
+            url,
+            data=None if body is None else json.dumps(body).encode(),
             headers={"Content-Type": "application/json"},
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_s) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            raise ModelEndpointError(
-                f"{self._url} returned HTTP {error.code}"
-            ) from error
+            raise ModelEndpointError(f"{url} returned HTTP {error.code}") from error
         except (urllib.error.URLError, TimeoutError) as error:
-            raise ModelEndpointError(f"{self._url} unreachable: {error}") from error
+            raise ModelEndpointError(f"{url} unreachable: {error}") from error
 
 
 def collect_until_stop(chunks: Iterator[str], stop: tuple[str, ...]) -> Completion:

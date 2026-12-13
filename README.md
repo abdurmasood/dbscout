@@ -26,6 +26,15 @@ just setup
 
 `just check` expects 1,532 of the 1,534 questions to score 1.0. The other two, `bird-dev-518` and `bird-dev-701`, can't be scored: their correct SQL runs past SkyRL's 30 s grading timeout.
 
+**On a Linux GPU.** The same harness runs against a vLLM server, many questions at once. After `just setup`:
+
+```sh
+just serve                                 # vLLM on port 8000; installs the vllm extra (Linux only)
+uv run dbscout eval --engine vllm --concurrency 32 --run-dir runs/qwen3-4b-bird-dev-vllm
+```
+
+`dbscout eval` checks that the server serves the same Qwen3-4B snapshot, and records the vLLM version and GPU in the run's `manifest.json`. Sampling matches the Mac run: temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn.
+
 **Where files go.** Set `DBSCOUT_DATA` to move the data folder, and `HF_HOME` to move the model.
 
 ```

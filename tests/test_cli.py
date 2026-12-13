@@ -1,6 +1,18 @@
 from pathlib import Path
+from typing import Any
 
-from dbscout.cli import build_parser, needs_hash_seed, sha256_of
+import pytest
+
+from dbscout.cli import (
+    Engine,
+    ServedModelError,
+    build_parser,
+    check_args,
+    main,
+    needs_hash_seed,
+    sha256_of,
+    vllm_engine_info,
+)
 from dbscout.eval.metrics import format_summary, summarize
 
 
@@ -12,6 +24,9 @@ def test_eval_defaults() -> None:
     assert args.run_dir == Path("runs") / "qwen3-4b-bird-dev"
     assert args.max_turns == 5
     assert args.limit is None
+    assert args.engine is Engine.MLX
+    assert args.server_url == "http://127.0.0.1:8000"
+    assert args.concurrency == 1
 
 
 def test_eval_accepts_overrides() -> None:
@@ -56,3 +71,87 @@ def test_format_summary_lists_every_metric_per_group() -> None:
     assert "overall" in text and "simple" in text
     assert "SkyRL correct 100.0%" in text
     assert "invalid SQL 50.0%" in text
+
+
+def test_eval_accepts_a_vllm_server_and_concurrency() -> None:
+    args = build_parser().parse_args(
+        [
+            "eval",
+            "--engine",
+            "vllm",
+            "--server-url",
+            "http://gpu:9000",
+            "--concurrency",
+            "32",
+        ]
+    )
+
+    check_args(args)
+    assert args.engine is Engine.VLLM
+    assert args.server_url == "http://gpu:9000"
+    assert args.concurrency == 32
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["eval", "--concurrency", "4"], "needs --engine vllm"),
+        (["eval", "--engine", "vllm", "--concurrency", "0"], "at least 1"),
+    ],
+)
+def test_rejects_concurrency_that_cannot_run(argv: list[str], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        check_args(build_parser().parse_args(argv))
+
+
+def test_main_exits_with_usage_error_for_concurrent_mlx(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["eval", "--concurrency", "4"])
+
+    assert exit_info.value.code == 2
+    assert "needs --engine vllm" in capsys.readouterr().err
+
+
+SNAPSHOT = Path("/hf/models--Qwen--Qwen3-4B/snapshots/1cfa9a72")
+
+
+class FakeServer:
+    """Stands in for ModelClient.get, answering vLLM's info endpoints."""
+
+    def __init__(self, models: list[dict[str, Any]]) -> None:
+        self._replies = {"/v1/models": {"data": models}, "/version": {"version": "9.9"}}
+
+    def get(self, path: str) -> dict[str, Any]:
+        return self._replies[path]
+
+
+def test_vllm_engine_info_records_version_gpu_and_context() -> None:
+    server = FakeServer(
+        [{"id": "Qwen/Qwen3-4B", "root": str(SNAPSHOT), "max_model_len": 40960}]
+    )
+
+    info = vllm_engine_info(server, "Qwen/Qwen3-4B", SNAPSHOT, ["RTX 4090"])
+
+    assert info == {
+        "name": "vllm",
+        "version": "9.9",
+        "max_model_len": 40960,
+        "gpus": ["RTX 4090"],
+    }
+
+
+def test_vllm_engine_info_rejects_a_server_without_the_model() -> None:
+    server = FakeServer([{"id": "other", "root": str(SNAPSHOT)}])
+
+    with pytest.raises(ServedModelError, match="not Qwen/Qwen3-4B"):
+        vllm_engine_info(server, "Qwen/Qwen3-4B", SNAPSHOT, [])
+
+
+def test_vllm_engine_info_rejects_a_different_snapshot() -> None:
+    other = SNAPSHOT.parent / "0000000"
+    server = FakeServer([{"id": "Qwen/Qwen3-4B", "root": str(other)}])
+
+    with pytest.raises(ServedModelError, match="not snapshot"):
+        vllm_engine_info(server, "Qwen/Qwen3-4B", SNAPSHOT, [])
