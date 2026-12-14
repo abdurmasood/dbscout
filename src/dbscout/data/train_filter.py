@@ -38,6 +38,10 @@ class DropReason(StrEnum):
     # Checked first: whether such a question's result is empty depends on the day.
     DATE_DEPENDENT = "date_dependent"
     EMPTY_RESULT = "empty_result"
+    # Only BIRD train's list uses these (bird_train.bird_drop_reason). SkyRL's 653
+    # rows all run, so drop_reason raises on a failed correct SQL instead.
+    GOLD_ERROR = "gold_error"
+    GOLD_TIMEOUT = "gold_timeout"
 
 
 class DroppedListError(ValueError):
