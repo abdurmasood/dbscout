@@ -33,6 +33,8 @@ def test_eval_defaults() -> None:
     assert args.server_url == "http://127.0.0.1:8000"
     assert args.concurrency == 1
     assert args.turn_layout is TurnLayout.CONVERSATION
+    assert args.questions is None
+    assert args.samples == 1
 
 
 def test_eval_accepts_overrides() -> None:
@@ -246,3 +248,47 @@ def test_manifest_records_the_turn_layout(layout: TurnLayout, tmp_path: Path) ->
     config = _run_config(args, SNAPSHOT, [data])
 
     assert config["turn_layout"] == layout.value
+
+
+def test_eval_accepts_a_training_parquet_and_several_samples() -> None:
+    args = build_parser().parse_args(
+        ["eval", "--questions", "sample200.parquet", "--samples", "5"]
+    )
+
+    check_args(args)
+    assert args.questions == Path("sample200.parquet")
+    assert args.samples == 5
+
+
+def test_rejects_fewer_than_one_sample() -> None:
+    args = build_parser().parse_args(["eval", "--samples", "0"])
+
+    with pytest.raises(ValueError, match="--samples must be at least 1"):
+        check_args(args)
+
+
+def test_manifest_records_the_questions_file_and_samples(tmp_path: Path) -> None:
+    data = tmp_path / "sample200.parquet"
+    data.write_bytes(b"PAR1")
+    args = build_parser().parse_args(
+        ["eval", "--engine", "vllm", "--questions", str(data), "--samples", "5"]
+    )
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["questions"] == str(data)
+    assert config["samples"] == 5
+    assert config["data_sha256"] == {"sample200.parquet": sha256_of(data)}
+
+
+def test_manifest_records_bird_dev_runs_as_one_sample_without_a_questions_file(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(["eval", "--engine", "vllm"])
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["questions"] is None
+    assert config["samples"] == 1
