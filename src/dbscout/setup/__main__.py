@@ -17,6 +17,7 @@ from dbscout.setup.downloads import (
 from dbscout.setup.errors import MissingInputError, SetupError
 from dbscout.setup.gold_check import judge, score_gold_sql
 from dbscout.setup.paths import DataLayout, hub_cache_dir
+from dbscout.setup.train_dbs import prepare_training_databases
 
 DEFAULT_CHECK_WORKERS = 4
 
@@ -44,6 +45,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             download_data(layout, HubDownloader())
         elif args.step == "bird-dev":
             prepare_bird_dev(layout)
+        elif args.step == "train-dbs":
+            prepare_training_databases(layout)
         elif args.step == "model":
             download_model(hub_cache, HubDownloader())
         elif args.step == "check":
@@ -81,6 +84,9 @@ def _parser() -> argparse.ArgumentParser:
     steps.add_parser("disk", help="fail early if the disk is too small")
     steps.add_parser("data", help="download SkyRL's questions and OmniSQL's databases")
     steps.add_parser("bird-dev", help="unzip BIRD dev and prepare it for SkyRL")
+    steps.add_parser(
+        "train-dbs", help="unzip the SynSQL and Spider databases SkyRL trains on"
+    )
     steps.add_parser("model", help="download Qwen3-4B")
     check = steps.add_parser("check", help="score BIRD dev's correct SQL")
     check.add_argument("--workers", type=int, default=DEFAULT_CHECK_WORKERS)
