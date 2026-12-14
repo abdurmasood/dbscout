@@ -9,11 +9,16 @@
 #   scripts/train/qwen3_4b_small.sh                  # SkyRL-SQL-653 (launches 1-4)
 #   TRAIN_SET=bird scripts/train/qwen3_4b_small.sh   # BIRD train (launch 5)
 #   GYM=dbscout TRAIN_SET=bird scripts/train/qwen3_4b_small.sh   # dbscout's gym
+#   GYM=dbscout TRAIN_SET=bird MAX_STEPS=80 EVAL_INTERVAL=10 KEEP_EXPORTS=30 \
+#       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_learnable.parquet \
+#       scripts/train/qwen3_4b_small.sh                          # run 6
 #
-# Both stop after exactly 30 steps. Only the training file, the epoch count and the
-# save intervals differ between the two (the TRAIN_SET block below). GYM picks the
+# By default both stop after exactly 30 steps (MAX_STEPS) with a Spider-dev eval
+# every 5 (EVAL_INTERVAL). Only the training file, the epoch count and the save
+# intervals differ between the two (the TRAIN_SET block below). GYM picks the
 # reward environment (the GYM block below; docs/gym-v1.md); its optional waste
-# penalty is an extra argument, e.g. dbscout.waste_penalty=0.05.
+# penalty is an extra argument, e.g. dbscout.waste_penalty=0.05. KEEP_EXPORTS lists
+# export steps the pruning below never deletes, e.g. "30" to score it later.
 #
 # Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
 # per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
@@ -38,7 +43,12 @@ TP_SIZE=4
 MAX_INPUT_LENGTH=29000
 MAX_GENERATE_LENGTH=3000
 TRAIN_BATCH_SIZE=64                     # recipe: 256
-MAX_STEPS=30                            # recipe: unset (epochs decide)
+MAX_STEPS="${MAX_STEPS:-30}"            # recipe: unset (epochs decide)
+EVAL_INTERVAL="${EVAL_INTERVAL:-5}"     # recipe: 5
+KEEP_EXPORTS="${KEEP_EXPORTS:-}"
+for number in "$MAX_STEPS" "$EVAL_INTERVAL" $KEEP_EXPORTS; do
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || { echo "Not a step count: $number" >&2; exit 1; }
+done
 case "$TRAIN_SET" in
     skyrl)
         # The 359 of 653 questions left after dropping those whose correct SQL
@@ -55,12 +65,19 @@ case "$TRAIN_SET" in
     bird)
         # The 8,774 of 9,428 BIRD train questions kept by build_bird_train.py.
         # SkyRL then drops prompts over max_prompt_length (6,000 tokens): 456 of
-        # them, measured with Qwen3-4B's chat template, leaving 8,318.
+        # them, measured with Qwen3-4B's chat template, leaving 8,318. Or a subset
+        # of those (train_learnable.parquet, from select_learnable.py).
         TRAIN_FILE="$BIRD_TRAIN_FILE"
         TRAIN_DATABASES="$DB_PATH/bird/train/train_databases"
-        # 8,318 // 64 = 129 steps per epoch; MAX_STEPS stops at 30.
-        EPOCHS=1
-        # No epoch end within 30 steps, so save every 10: exports at 10, 20 and 30.
+        # Enough epochs for MAX_STEPS: the train loader drops each epoch's last
+        # partial batch. 8,318 // 64 = 129 steps per epoch, so 1 epoch for 30 steps.
+        rows=$("$SKYRL_VENV/bin/python" -c \
+            'import sys, pyarrow.parquet as pq; print(pq.read_metadata(sys.argv[1]).num_rows)' \
+            "$TRAIN_FILE")
+        steps_per_epoch=$(( rows / TRAIN_BATCH_SIZE ))
+        (( steps_per_epoch > 0 )) || { echo "$TRAIN_FILE has under one batch" >&2; exit 1; }
+        EPOCHS=$(( (MAX_STEPS + steps_per_epoch - 1) / steps_per_epoch ))
+        # Save every 10 steps (exports at 10, 20, 30, ...), and at every epoch end.
         CKPT_INTERVAL=10
         HF_SAVE_INTERVAL=10
         ;;
@@ -119,6 +136,7 @@ DISK_LIMIT_PERCENT=90
     echo "model: $MODEL_PATH"
     echo "train set: $TRAIN_SET"
     echo "gym: $GYM ($ENTRYPOINT, env_class=$ENV_CLASS)"
+    echo "steps: $MAX_STEPS, epochs: $EPOCHS, eval every $EVAL_INTERVAL, keep exports: ${KEEP_EXPORTS:-none}"
     sha256sum "$TRAIN_FILE" "$DATA_DIR/validation.parquet"
     nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
     echo "extra overrides: $*"
@@ -132,7 +150,11 @@ refresh_rewards() {
 # each) and never prunes exports. Keep the two newest, so a complete one survives while the next is written.
 prune_exports() {
     find "$EXPORT_PATH" -mindepth 1 -maxdepth 1 -type d -name 'global_step_*' 2> /dev/null \
-        | sort -V | sed '$d' | sed '$d' | xargs -r rm -rf
+        | sort -V | sed '$d' | sed '$d' \
+        | { if [[ -n "$KEEP_EXPORTS" ]]; then
+                grep -v -E "/global_step_(${KEEP_EXPORTS// /|})$"
+            else cat; fi; } \
+        | xargs -r rm -rf
 }
 disk_percent() {
     df -P "$WORK" | awk 'NR == 2 { sub("%", "", $5); print $5 }'
@@ -145,7 +167,7 @@ disk_guard() {
     (( used <= DISK_LIMIT_PERCENT )) && return 0
     echo "$(date -u +%FT%TZ) disk ${used}% > ${DISK_LIMIT_PERCENT}%: stopping training" \
         | tee -a "$RUN_DIR/disk_guard.log" >> "$LOG"
-    pkill -f skyrl.train.entrypoints.main_base || true
+    pkill -f "$ENTRYPOINT" || true
     "$SKYRL_VENV/bin/ray" stop --force > /dev/null 2>&1 || true
     mkdir -p "$RUN_DIR/disk_guard"
     cp -r /tmp/skyrl-logs /tmp/ray/session_latest/logs/raylet.err "$RUN_DIR/disk_guard/" 2> /dev/null || true
@@ -170,7 +192,7 @@ cd "$SKYRL_DIR"
   data.val_data="['$DATA_DIR/validation.parquet']" \
   trainer.policy.model.path="$MODEL_PATH" \
   trainer.epochs=$EPOCHS \
-  trainer.max_training_steps=$MAX_STEPS `# recipe: unset` \
+  trainer.max_training_steps="$MAX_STEPS" `# recipe: unset` \
   trainer.placement.colocate_all=true \
   trainer.strategy=fsdp \
   trainer.policy.fsdp_config.cpu_offload=false \
@@ -219,5 +241,5 @@ cd "$SKYRL_DIR"
   trainer.ckpt_path="$CKPT_PATH" \
   trainer.eval_batch_size=1024 \
   trainer.eval_before_train=true \
-  trainer.eval_interval=5 \
+  trainer.eval_interval="$EVAL_INTERVAL" \
   "$@" 2>&1 | tee "$LOG"

@@ -11,24 +11,74 @@ with PYTHONPATH=<repo>/src and SKYRL_PYTHONPATH_EXPORT=1, so Ray's workers can
 import dbscout too. Follows SkyRL's own pattern for a custom env
 (examples/train/multiply/main_multiply.py): register it inside the Ray task that
 runs the trainer, where the generator calls skyrl_gym.make.
+
+With trainer.dump_data_batch=true it also writes each step's per-sample rewards next
+to the batch dump (dbscout.gym.step_scores): SkyRL drops them from the batch before
+dumping it.
 """
 
 import functools
 import sys
+from pathlib import Path
 
 import ray
+from skyrl.backends.skyrl_train.training_batch import TrainingInputBatch
 from skyrl.train.config import SkyRLTrainConfig
 from skyrl.train.dataset import PromptDataset
 from skyrl.train.entrypoints.main_base import BasePPOExp, validate_cfg
+from skyrl.train.trainer import RayPPOTrainer
 from skyrl.train.utils import initialize_ray
 from skyrl_gym.envs import register
 
+from dbscout.gym import step_scores
 from dbscout.gym.env import ENV_ID, create_env
 from dbscout.gym.settings import GymSettings, split_overrides
 
 
+class ScoreSavingTrainer(RayPPOTrainer):
+    """SkyRL's trainer; also saves each step's per-sample rewards beside its dump."""
+
+    def compute_advantages_and_returns(
+        self, data: TrainingInputBatch
+    ) -> TrainingInputBatch:
+        # Called once per training step, before SkyRL pops "rewards" and "uids" and
+        # dumps the batch. Each sample's reward sits on one token, so the row sum is it.
+        if self.cfg.trainer.dump_data_batch:
+            scores = step_scores.step_scores(
+                self.global_step,
+                data["rewards"].sum(dim=-1).tolist(),
+                data.metadata["uids"],
+                data.metadata.get("pad_size", 0),
+            )
+            folder = Path(self.cfg.trainer.export_path) / "dumped_data"
+            step_scores.save(scores, folder)
+        return super().compute_advantages_and_returns(data)
+
+
 class DbscoutPPOExp(BasePPOExp):
     """SkyRL's experiment, with every row sent to environment.env_class."""
+
+    def get_trainer(
+        self,
+        cfg,
+        tracker,
+        tokenizer,
+        train_dataset,
+        eval_dataset,
+        inference_engine_client,
+        generator,
+        colocate_pg,
+    ) -> ScoreSavingTrainer:
+        return ScoreSavingTrainer(
+            cfg=cfg,
+            tracker=tracker,
+            tokenizer=tokenizer,
+            train_dataset=train_dataset,
+            eval_dataset=eval_dataset,
+            inference_engine_client=inference_engine_client,
+            generator=generator,
+            colocate_pg=colocate_pg,
+        )
 
     def get_train_dataset(self) -> PromptDataset:
         return _use_configured_env(super().get_train_dataset())
