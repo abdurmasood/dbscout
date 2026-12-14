@@ -6,6 +6,7 @@ import pytest
 from dbscout.cli import (
     Engine,
     ServedModelError,
+    _run_config,
     build_parser,
     check_args,
     is_hub_snapshot,
@@ -17,6 +18,7 @@ from dbscout.cli import (
     weight_hashes,
 )
 from dbscout.eval.metrics import format_summary, summarize
+from dbscout.eval.turns import TurnLayout
 
 
 def test_eval_defaults() -> None:
@@ -30,6 +32,7 @@ def test_eval_defaults() -> None:
     assert args.engine is Engine.MLX
     assert args.server_url == "http://127.0.0.1:8000"
     assert args.concurrency == 1
+    assert args.turn_layout is TurnLayout.CONVERSATION
 
 
 def test_eval_accepts_overrides() -> None:
@@ -224,3 +227,22 @@ def test_weight_hashes_cover_each_safetensors_file(tmp_path: Path) -> None:
             tmp_path / "model-00002-of-00002.safetensors"
         ),
     }
+
+
+def test_eval_keeps_the_single_message_layout_behind_one_option() -> None:
+    args = build_parser().parse_args(["eval", "--turn-layout", "single-message"])
+
+    assert args.turn_layout is TurnLayout.SINGLE_MESSAGE
+
+
+@pytest.mark.parametrize("layout", list(TurnLayout))
+def test_manifest_records_the_turn_layout(layout: TurnLayout, tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(
+        ["eval", "--engine", "vllm", "--turn-layout", layout.value]
+    )
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["turn_layout"] == layout.value

@@ -10,7 +10,12 @@ from collections.abc import Iterator
 from mlx_lm import load, stream_generate
 from mlx_lm.sample_utils import make_sampler
 
-from dbscout.model_client import Completion, SamplingParams, collect_until_stop
+from dbscout.model_client import (
+    Completion,
+    SamplingParams,
+    collect_until_stop,
+    mark_model_end,
+)
 
 
 class MlxModel:
@@ -36,9 +41,19 @@ class MlxModel:
             max_tokens=params.max_tokens,
             sampler=sampler,
         )
-        return collect_until_stop(_texts(responses), params.stop)
+        texts = _Texts(responses)
+        completion = collect_until_stop(iter(texts), params.stop)
+        return mark_model_end(completion, texts.finish_reason)
 
 
-def _texts(responses: Iterator) -> Iterator[str]:
-    for response in responses:
-        yield response.text
+class _Texts:
+    """Yields each response's text and keeps the last finish_reason mlx-lm gave."""
+
+    def __init__(self, responses: Iterator) -> None:
+        self._responses = responses
+        self.finish_reason: str | None = None
+
+    def __iter__(self) -> Iterator[str]:
+        for response in self._responses:
+            self.finish_reason = response.finish_reason
+            yield response.text

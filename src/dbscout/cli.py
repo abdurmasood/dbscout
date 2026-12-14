@@ -19,6 +19,7 @@ from dbscout.data.databases import build_bird_dev_root
 from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
+from dbscout.eval.turns import TurnFormatter, TurnLayout
 from dbscout.model_client import CompletionModel, ModelClient, SamplingParams
 from dbscout.setup.pins import QWEN3_4B
 
@@ -72,6 +73,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=1,
         help="Questions in flight at once; above 1 needs --engine vllm.",
+    )
+    run.add_argument(
+        "--turn-layout",
+        type=TurnLayout,
+        choices=list(TurnLayout),
+        default=TurnLayout.CONVERSATION,
+        help="Where SQL results go: each in its own user message (SkyRL's "
+        "use_conversation_multi_turn=true), or all in one assistant message, as the "
+        "first baselines ran.",
     )
     return parser
 
@@ -142,12 +152,16 @@ def _run_eval(args: argparse.Namespace) -> int:
 
     model = client if args.engine is Engine.VLLM else _mlx_model(model_path)
     runner = _build_runner(
-        model, model_path, RunConfig(db_root=db_root, max_turns=args.max_turns)
+        model,
+        model_path,
+        args.turn_layout,
+        RunConfig(db_root=db_root, max_turns=args.max_turns),
     )
     progress = _Progress(total=len(examples), done=len(run_dir.load_records()))
     print(
         f"run: {args.run_dir}  questions: {len(examples)}  already done: {progress.done}"
         f"  engine: {args.engine}  concurrency: {args.concurrency}"
+        f"  turn layout: {args.turn_layout}"
     )
     records = evaluate(
         examples, runner, run_dir, on_record=progress, concurrency=args.concurrency
@@ -212,18 +226,12 @@ def _mlx_model(model_path: Path) -> CompletionModel:
 
 
 def _build_runner(
-    model: CompletionModel, model_path: Path, config: RunConfig
+    model: CompletionModel, model_path: Path, layout: TurnLayout, config: RunConfig
 ) -> EpisodeRunner:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(model_path)
-
-    def render(messages: list) -> str:
-        return tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True
-        )
-
-    return EpisodeRunner(model, render, config)
+    return EpisodeRunner(model, TurnFormatter(tokenizer, layout), config)
 
 
 def model_snapshot(model: str) -> Path:
@@ -272,6 +280,7 @@ def _run_config(
         },
         "sampling": vars(SamplingParams()) | {"stop": list(SamplingParams().stop)},
         "max_turns": args.max_turns,
+        "turn_layout": args.turn_layout.value,
         "limit": args.limit,
         "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
     }

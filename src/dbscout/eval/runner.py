@@ -1,8 +1,9 @@
 """Runs one question through the model and SkyRL's environment.
 
-Matches SkyRL's text-to-SQL generation (use_conversation_multi_turn=false): the whole
-exchange is one growing assistant message. Each model turn and each observation is
-appended to the transcript, and the model continues from the end.
+Matches SkyRL's text-to-SQL generation: each model turn and each observation is
+appended to the prompt, laid out as TurnFormatter says, and the model continues from
+the end. The transcript SkyRL scores is the turns and observations joined, whatever
+the layout (skyrl_gym SQLEnv._get_reward).
 """
 
 import dataclasses
@@ -14,9 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dbscout.data.example import Example, Message
+from dbscout.data.example import Example
 from dbscout.env.episode import DEFAULT_MAX_TURNS, Episode
 from dbscout.eval.run_dir import RunDir
+from dbscout.eval.turns import TurnFormatter
 from dbscout.model_client import CompletionModel, SamplingParams
 
 _SOLUTION = re.compile(r"<solution>(.*?)</solution>", re.DOTALL)
@@ -80,41 +82,42 @@ class EpisodeRunner:
     def __init__(
         self,
         model: CompletionModel,
-        render_prompt: Callable[[list[Message]], str],
+        turns: TurnFormatter,
         config: RunConfig,
     ) -> None:
         """Creates a runner.
 
         Args:
             model: Continues prompt text.
-            render_prompt: Turns chat messages into prompt text, normally the
-                model's chat template with the assistant turn opened.
+            turns: Lays out the opening messages, model turns and observations.
             config: Settings for every episode.
         """
         self._model = model
-        self._render_prompt = render_prompt
+        self._turns = turns
         self._config = config
 
     def run(self, example: Example) -> EpisodeRecord:
         """Runs one question until the model answers or runs out of turns."""
         started = time.monotonic()
         episode = Episode(example, self._config.db_root, self._config.max_turns)
-        prompt = self._render_prompt(episode.reset())
+        prompt = self._turns.first_prompt(episode.reset())
         transcript, turns, tool_calls, sql_errors = "", 0, 0, 0
 
         while True:
-            completion = self._model.complete(
-                prompt + transcript, self._config.sampling
-            )
+            completion = self._model.complete(prompt, self._config.sampling)
             action = _restore_stop_tag(completion.text)
             result = episode.step(action)
             transcript += action
+            prompt += action
             turns += 1
             if result.done or result.observation is None:
                 break
             tool_calls += 1
             sql_errors += result.observation.lstrip().startswith(_SQL_ERROR_PREFIXES)
             transcript += result.observation
+            prompt += self._turns.after_turn(
+                result.observation, turn_finished=completion.finish_reason != "length"
+            )
 
         final_sql = _final_sql(action)
         return EpisodeRecord(

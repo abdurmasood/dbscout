@@ -1,9 +1,8 @@
 """Client for any server with an OpenAI-style /v1/completions endpoint.
 
 Works with mlx_lm.server on a Mac and with vLLM on GPU machines. It uses raw text
-completion rather than chat because SkyRL keeps the whole multi-turn exchange in one
-growing assistant message (use_conversation_multi_turn=false), so we build the full
-prompt text ourselves.
+completion rather than chat so the prompt text is built exactly as SkyRL builds its
+token ids (dbscout.eval.turns), not re-rendered by the server.
 """
 
 import json
@@ -139,3 +138,22 @@ def collect_until_stop(chunks: Iterator[str], stop: tuple[str, ...]) -> Completi
         if positions:
             return Completion(text=text[: min(positions)], finish_reason="stop")
     return Completion(text=text, finish_reason="length")
+
+
+def mark_model_end(
+    completion: Completion, stream_finish_reason: str | None
+) -> Completion:
+    """Reports "stop" when the model ended its turn itself, as OpenAI servers do.
+
+    collect_until_stop says "length" whenever no stop string appeared, but the stream
+    also ends when the model writes its end-of-turn token; mlx-lm then reports
+    "stop". The difference matters: SkyRL closes a turn that ended either way, and
+    leaves one cut off at the token limit open.
+
+    Args:
+        completion: What collect_until_stop returned.
+        stream_finish_reason: The generator's own reason for ending, if known.
+    """
+    if completion.finish_reason == "length" and stream_finish_reason == "stop":
+        return Completion(text=completion.text, finish_reason="stop")
+    return completion
