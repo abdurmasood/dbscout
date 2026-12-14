@@ -1,4 +1,5 @@
-"""Command line: `dbscout eval` runs the agent on BIRD dev and saves every result."""
+"""Command line: `dbscout eval` runs the agent on BIRD dev, or on a training parquet's
+questions, and saves every result."""
 
 import argparse
 import hashlib
@@ -16,6 +17,8 @@ from typing import Any
 
 from dbscout.data.bird import load_bird_dev
 from dbscout.data.databases import build_bird_dev_root
+from dbscout.data.example import Example
+from dbscout.data.questions import load_questions, repeat_samples
 from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
@@ -54,13 +57,34 @@ def build_parser() -> argparse.ArgumentParser:
     """Builds the dbscout argument parser."""
     parser = argparse.ArgumentParser(prog="dbscout")
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("eval", help="Run the agent on BIRD dev.")
+    run = commands.add_parser(
+        "eval", help="Run the agent on BIRD dev or on a training parquet's questions."
+    )
     run.add_argument(
         "--model",
         default=DEFAULT_MODEL,
         help="Hugging Face repo id, or a local model folder (e.g. a training export).",
     )
-    run.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
+    run.add_argument(
+        "--data-root",
+        type=Path,
+        default=DEFAULT_DATA_ROOT,
+        help="OmniSQL's data folder; with --questions, the database root in SkyRL's "
+        "layout (e.g. <root>/bird/train/train_databases).",
+    )
+    run.add_argument(
+        "--questions",
+        type=Path,
+        default=None,
+        help="A training parquet (SkyRL's row format) to run instead of BIRD dev, "
+        "with each row's own prompt. Needs `uv run --with pyarrow`.",
+    )
+    run.add_argument(
+        "--samples",
+        type=int,
+        default=1,
+        help="Episodes per question; above 1 they are recorded as <id>#<k>.",
+    )
     run.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     run.add_argument("--max-turns", type=int, default=5)
     run.add_argument("--limit", type=int, default=None, help="First N questions.")
@@ -90,9 +114,12 @@ def check_args(args: argparse.Namespace) -> None:
     """Rejects option combinations that cannot run.
 
     Raises:
-        ValueError: If concurrency is below 1, or above 1 without vLLM. MLX runs
-            one generation at a time on the thread that loaded the model.
+        ValueError: If concurrency is below 1, or above 1 without vLLM (MLX runs
+            one generation at a time on the thread that loaded the model), or if
+            samples is below 1.
     """
+    if args.samples < 1:
+        raise ValueError("--samples must be at least 1")
     if args.concurrency < 1:
         raise ValueError("--concurrency must be at least 1")
     if args.concurrency > 1 and args.engine is not Engine.VLLM:
@@ -133,9 +160,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run_eval(args: argparse.Namespace) -> int:
-    dev_dir = args.data_root / _BIRD_DEV
-    omnisql_json = args.data_root / "dev_bird.json"
-    examples = load_bird_dev(dev_dir / "dev.json", omnisql_json, limit=args.limit)
+    examples, data_files, db_root = _load_examples(args)
     model_path = model_snapshot(args.model)
     client = ModelClient(args.server_url, args.model)
     engine = (
@@ -143,12 +168,8 @@ def _run_eval(args: argparse.Namespace) -> int:
         if args.engine is Engine.VLLM
         else {"name": Engine.MLX.value}
     )
-    config = _run_config(args, model_path, [dev_dir / "dev.json", omnisql_json])
+    config = _run_config(args, model_path, data_files)
     run_dir = RunDir(args.run_dir, config | {"engine": engine})
-
-    db_root = args.run_dir / "db_root"
-    if not db_root.exists():
-        build_bird_dev_root(dev_dir / "dev_databases", db_root)
 
     model = client if args.engine is Engine.VLLM else _mlx_model(model_path)
     runner = _build_runner(
@@ -159,7 +180,7 @@ def _run_eval(args: argparse.Namespace) -> int:
     )
     progress = _Progress(total=len(examples), done=len(run_dir.load_records()))
     print(
-        f"run: {args.run_dir}  questions: {len(examples)}  already done: {progress.done}"
+        f"run: {args.run_dir}  episodes: {len(examples)}  already done: {progress.done}"
         f"  engine: {args.engine}  concurrency: {args.concurrency}"
         f"  turn layout: {args.turn_layout}"
     )
@@ -171,6 +192,21 @@ def _run_eval(args: argparse.Namespace) -> int:
     (args.run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(format_summary(summary))
     return 0
+
+
+def _load_examples(args: argparse.Namespace) -> tuple[list[Example], list[Path], Path]:
+    """Returns the episodes to run, the data files they came from, and the db root."""
+    if args.questions is not None:
+        examples = load_questions(args.questions, limit=args.limit)
+        return repeat_samples(examples, args.samples), [args.questions], args.data_root
+    dev_dir = args.data_root / _BIRD_DEV
+    omnisql_json = args.data_root / "dev_bird.json"
+    examples = load_bird_dev(dev_dir / "dev.json", omnisql_json, limit=args.limit)
+    db_root = args.run_dir / "db_root"
+    if not db_root.exists():
+        build_bird_dev_root(dev_dir / "dev_databases", db_root)
+    data_files = [dev_dir / "dev.json", omnisql_json]
+    return repeat_samples(examples, args.samples), data_files, db_root
 
 
 def vllm_engine_info(
@@ -282,6 +318,8 @@ def _run_config(
         "max_turns": args.max_turns,
         "turn_layout": args.turn_layout.value,
         "limit": args.limit,
+        "questions": None if args.questions is None else str(args.questions),
+        "samples": args.samples,
         "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
     }
 
