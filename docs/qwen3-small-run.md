@@ -147,6 +147,18 @@ Each question's database is found by `db_id` under both roots and must exist in 
 
 Pod `98snfx74y7pgos` ran 18 minutes (07:08–07:26 UTC, $10.41). `pod_setup.sh` passed every check in 4 minutes, then training failed before step 1 with `ActorUnschedulableError`: the disk filled while Ray started its workers. The launch then used `uv run --isolated`, so Ray's uv hook had each worker run `uv run --isolated` again and build its own ~16 GB environment, and uv logged "Failed to hardlink files; falling back to full copy". About 20 copies filled the 350 GB disk. The launch script now starts SkyRL with the venv's own Python and turns Ray's uv hook off (`RAY_ENABLE_UV_RUN_RUNTIME_ENV=0`, `RAY_RUNTIME_ENV_HOOK` unset; Ray 2.56 only applies the hook to a driver started by `uv run` or when that variable is set). SkyRL's `ray.init` passes only environment variables, so workers inherit the driver's interpreter.
 
+## Second launch (2026-12-14): crashed at step 8
+
+Pod `qxbrbwmxkii9c8` ran 25.5 minutes (07:32–07:58 UTC, $13.84). With the shared venv, workers started without building environments and the disk stayed at 19% until the first checkpoint (43% after it). Steps took about 85 s each, not the 6 minutes estimated.
+
+| Step | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Average training reward | −0.750 | −0.684 | −0.472 | −0.278 | −0.150 | +0.209 | +0.469 |
+
+Spider dev (1,034 questions, share scoring 1.0): **20.8%** before training (mean score −0.520), **67.4%** after step 5 (+0.553).
+
+At step 8, vLLM 0.23's `/inference/v1/generate` could not encode one response as JSON ("Out of range float values are not JSON compliant: nan", most likely a NaN token logprob) and returned HTTP 400. SkyRL treats any 4xx as fatal and the run stopped. Training itself was stable (grad norm ~0.33, entropy ~0.1). The pod was terminated with the step-5 checkpoint on it; the logs, rewards, tensorboard and eval dumps were kept. Candidate fix, not yet tried: `generator.sampling_params.logprobs=null`. This recipe uses the rollout logprobs only for a logged metric (there is no off-policy correction), so the responses would then carry no logprob floats.
+
 ## Not checked without a GPU
 
 - That `uv sync --frozen --extra fsdp` succeeds on the image (lock consistency was checked locally; wheels for CUDA 12.8 were not installed).
