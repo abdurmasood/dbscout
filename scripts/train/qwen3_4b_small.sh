@@ -29,13 +29,16 @@ TP_SIZE=4
 MAX_INPUT_LENGTH=29000
 MAX_GENERATE_LENGTH=3000
 TRAIN_BATCH_SIZE=64                     # recipe: 256
-# 653 questions // 64 = 10 steps per epoch (the train loader drops the last partial
-# batch), so 3 epochs = 30 steps.
-EPOCHS=3                                # recipe: 30 (653 // 256 = 2 steps x 30 = 60 steps)
+# Train on the 359 of 653 questions left after dropping those whose correct SQL
+# returns no rows or reads the date (SkyRL issue #2451; pod_setup.sh writes it).
+TRAIN_FILE="$DATA_DIR/train_filtered.parquet"  # recipe: train.parquet
+# 359 // 64 = 5 steps per epoch (the train loader drops the last partial batch),
+# so 6 epochs = 30 steps.
+EPOCHS=6                                # recipe: 30 (653 // 256 = 2 steps x 30 = 60 steps)
 # wandb needs an account key on the pod; tensorboard writes local files instead.
 LOGGER="${LOGGER:-tensorboard}"         # recipe: wandb
 
-for path in "$MODEL_PATH/config.json" "$DATA_DIR/train.parquet" "$DB_PATH/SynSQL-2.5M/databases"; do
+for path in "$MODEL_PATH/config.json" "$TRAIN_FILE" "$DB_PATH/SynSQL-2.5M/databases"; do
     [[ -e "$path" ]] || { echo "Missing $path; run scripts/train/pod_setup.sh first" >&2; exit 1; }
 done
 
@@ -52,7 +55,7 @@ export UV_PYTHON="$SKYRL_PYTHON"
     echo "dbscout commit: $(git -C "$REPO_ROOT" rev-parse HEAD)$(git -C "$REPO_ROOT" diff --quiet || echo ' (dirty)')"
     echo "SkyRL commit: $(git -C "$SKYRL_DIR" rev-parse HEAD)"
     echo "model: $MODEL_PATH"
-    (cd "$DATA_DIR" && sha256sum train.parquet validation.parquet)
+    (cd "$DATA_DIR" && sha256sum train.parquet train_filtered.parquet validation.parquet)
     nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
     echo "extra overrides: $*"
 } > "$RUN_DIR/manifest.txt"
@@ -61,8 +64,14 @@ refresh_rewards() {
     python3 "$REPO_ROOT/scripts/train/reward_log.py" "$LOG" > "$RUN_DIR/rewards.tsv.tmp" \
         && mv "$RUN_DIR/rewards.tsv.tmp" "$RUN_DIR/rewards.tsv"
 }
+# SkyRL exports at every epoch end (here every 5 steps, fp32, ~16 GB each) and never
+# prunes exports. Keep the two newest, so a complete one survives while the next is written.
+prune_exports() {
+    find "$EXPORT_PATH" -mindepth 1 -maxdepth 1 -type d -name 'global_step_*' 2> /dev/null \
+        | sort -V | sed '$d' | sed '$d' | xargs -r rm -rf
+}
 # Detached from stdout so a sleeping refresher never holds the caller's pipe open.
-(while sleep 120; do refresh_rewards || true; done) > /dev/null 2>&1 &
+(while sleep 120; do refresh_rewards || true; prune_exports || true; done) > /dev/null 2>&1 &
 refresher=$!
 trap 'kill "$refresher" 2> /dev/null || true; refresh_rewards || true' EXIT
 
@@ -70,7 +79,7 @@ cd "$SKYRL_DIR"
 # --frozen: install exactly SkyRL's uv.lock, never re-resolve on the pod. recipe: no --frozen
 uv run --isolated --frozen --extra fsdp -m skyrl.train.entrypoints.main_base \
   trainer.algorithm.advantage_estimator="grpo" \
-  data.train_data="['$DATA_DIR/train.parquet']" \
+  data.train_data="['$TRAIN_FILE']" \
   data.val_data="['$DATA_DIR/validation.parquet']" \
   trainer.policy.model.path="$MODEL_PATH" \
   trainer.epochs=$EPOCHS \

@@ -61,6 +61,10 @@ actual=$(git -C "$SKYRL_DIR" rev-parse HEAD)
 (cd "$SKYRL_DIR" && UV_PROJECT_ENVIRONMENT="$SKYRL_VENV" \
     uv sync --frozen --extra fsdp --python "$SKYRL_PYTHON")
 
+step "Training set without empty-answer and date-dependent questions (SkyRL #2451)"
+"$SKYRL_VENV/bin/python" "$REPO_ROOT/scripts/train/filter_train_data.py" \
+    "$DBSCOUT_DATA/train.parquet" "$DBSCOUT_DATA/train_filtered.parquet"
+
 step "Checks: packages, GPUs, every training and validation database"
 "$SKYRL_VENV/bin/python" - "$DBSCOUT_DATA" <<'EOF'
 import importlib.metadata as md
@@ -78,7 +82,7 @@ assert torch.cuda.device_count() == 8, f"torch sees {torch.cuda.device_count()} 
 # Mirrors how skyrl_gym/envs/sql/env.py finds each row's database.
 subdirs = {"synsql": "SynSQL-2.5M/databases", "spider": "spider/database"}
 db_root = os.path.join(sys.argv[1], "db_files", "data")
-for split in ("train", "validation"):
+for split in ("train", "train_filtered", "validation"):
     rows = pd.read_parquet(os.path.join(sys.argv[1], f"{split}.parquet"))
     missing = {
         (data, db_id)
