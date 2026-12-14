@@ -1,5 +1,43 @@
 # Results
 
+## P2 fourth launch: Qwen3-4B after 30 GRPO steps in the conversation layout
+
+_Run 2026-12-14 on RunPod pod `lx9s3xt9k93c65` (8× H100 SXM, secure cloud, EUR-NO-2, $35.12/h), 12:15:47–13:53:51 UTC: 98 min, about $57 at the hourly rate (the balance fell $55.72 by the time the pod was deleted). Setup 4 min, training 79 min, BIRD dev scoring 10 min. Commit `2fcdc25` (the manifests say dirty: only `scripts/train/env.sh`'s file mode, changed by a `chmod +x` on the pod). Run folder: `runs/qwen3-4b-small-run4-20261214/` (gitignored); the model export was not kept._
+
+The recipe of the third launch ([qwen3-small-run.md](qwen3-small-run.md)) with the turn-layout fix: trained from the base `Qwen/Qwen3-4B@1cfa9a72`, not from an earlier export, on `train_filtered.parquet` (359 questions), batch 64, 30 steps, `generator.use_conversation_multi_turn=true`, `logprobs=null`, Spider-dev eval before training and every 5 steps. The final export (`global_step_30`) was scored on BIRD dev on the same pod with `dbscout eval --engine vllm`, using the baseline's settings: conversation layout, 5 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn, 64 questions in flight.
+
+**Result: no gain.** Answer accuracy is 58.4% against the base model's 58.5%, well short of the ~61% needed to call a gain real (2 standard errors). On the same questions, 77 flipped from wrong to right and 78 from right to wrong. Unlike the third launch, the model kept using the database: 97.9% of questions run at least one query, against 89.4% for the base model.
+
+| Split | Questions | Answer correct | SkyRL correct | SkyRL mean score | Format OK | Avg tool calls | Invalid SQL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | **58.4%** (58.5%) | **57.3%** (58.0%) | +0.544 (+0.559) | **97.1%** (97.8%) | 1.28 (1.24) | 5.3% (5.9%) |
+| Simple | 925 | 66.3% (66.3%) | 65.1% (65.6%) | +0.629 (+0.639) | 97.8% (98.3%) | 1.19 (1.17) | 3.6% (4.2%) |
+| Moderate | 464 | 47.4% (49.6%) | 46.3% (49.4%) | +0.427 (+0.472) | 96.3% (97.8%) | 1.38 (1.29) | 7.4% (8.5%) |
+| Challenging | 145 | 43.4% (37.2%) | 42.8% (37.2%) | +0.379 (+0.324) | 95.2% (95.2%) | 1.59 (1.50) | 7.4% (7.4%) |
+
+Base model in brackets ([conversation-layout baseline](#p0-baseline-conversation-layout-base-qwen3-4b-on-bird-dev)). Turns per question: 2.28 (2.24). Scores: 879 questions scored 1.0, 611 scored 0.0 and 44 scored −1.0 (890 / 611 / 33 for the base model); 13 never give a `<solution>` (18). The challenging gain (+6.2 points on 145 questions) is about 1.1 standard errors, so it is not clearly real.
+
+**Training reward was flat from the start.** The average reward was +0.634 at step 1 and moved between +0.48 and +0.69 for all 30 steps (mean +0.552 over steps 1–5, +0.584 over steps 26–30). The third launch started at −0.756 because of the format penalty, so most of its rise was the model learning the format; here there was no format to learn. Grad norm stayed at 0.24–0.29 and no step failed.
+
+| Step | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Reward | +0.634 | +0.513 | +0.578 | +0.481 | +0.553 | +0.494 | +0.600 | +0.547 | +0.497 | +0.588 |
+| **Step** | **11** | **12** | **13** | **14** | **15** | **16** | **17** | **18** | **19** | **20** |
+| Reward | +0.647 | +0.528 | +0.594 | +0.597 | +0.481 | +0.541 | +0.550 | +0.525 | +0.550 | +0.544 |
+| **Step** | **21** | **22** | **23** | **24** | **25** | **26** | **27** | **28** | **29** | **30** |
+| Reward | +0.694 | +0.494 | +0.522 | +0.503 | +0.609 | +0.653 | +0.591 | +0.547 | +0.494 | +0.634 |
+
+**Spider dev (the in-training eval, 1,034 questions): the model kept querying, and accuracy stayed flat.** "Ran a query" means the answer contains at least one SQL result (`</observation>`).
+
+| After step | 0 | 5 | 10 | 15 | 20 | 25 | 30 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Ran a query, this launch | 760 (73.5%) | 787 (76.1%) | 847 (81.9%) | 874 (84.5%) | 929 (89.8%) | 927 (89.7%) | 937 (90.6%) |
+| Ran a query, third launch | 795 (76.9%) | 140 (13.5%) | 28 (2.7%) | 28 (2.7%) | 28 (2.7%) | 18 (1.7%) | 20 (1.9%) |
+| Share scoring 1.0, this launch | 74.6% | 72.3% | 72.6% | 73.5% | 74.2% | 74.0% | 73.6% |
+| Mean score, this launch | +0.741 | +0.716 | +0.719 | +0.724 | +0.735 | +0.728 | +0.722 |
+
+In the conversation layout the base model already scores 74.6% on Spider dev before any training, the same as the third launch reached after 30 steps. The layout fix did what it was meant to do: queries are no longer punished, and training pushed the model towards more of them. But 30 steps at batch 64 did not make the SQL any better on either Spider dev or BIRD dev. Not checked: how many training groups had all 5 samples scoring the same, which would give GRPO no signal (the batch dumps stayed on the pod).
+
 ## P0 baseline, conversation layout: base Qwen3-4B on BIRD dev
 
 _Run 2026-12-14 on RunPod: one RTX 4090 (US-IL-1), vLLM 0.35.0, 32 questions in flight, 56 min for all 1,534 questions. Commit `17263de`, model `Qwen/Qwen3-4B@1cfa9a72`, `turn_layout: conversation` in the manifest. Run folder: `runs/qwen3-4b-bird-dev-vllm-multiturn/` (gitignored). Pod cost about $1.75 at $0.89/h: 93 min on this pod (7 min setup, 56 min eval, 28 min idle before it was deleted), plus 25 min on a first pod in the UK, deleted because PyPI downloads there ran at 0.25 MB/s._
