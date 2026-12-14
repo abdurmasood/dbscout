@@ -1,8 +1,64 @@
 # Results
 
-## P0 baseline: base Qwen3-4B on BIRD dev
+## P0 baseline, conversation layout: base Qwen3-4B on BIRD dev
 
-_Run 2026-12-14 on RunPod: one RTX 4090, vLLM 0.35.0, 32 questions in flight, 40 min for all 1,534 questions. Commit `12b2aa5`, model `Qwen/Qwen3-4B@1cfa9a72`._
+_Run 2026-12-14 on RunPod: one RTX 4090 (US-IL-1), vLLM 0.35.0, 32 questions in flight, 56 min for all 1,534 questions. Commit `17263de`, model `Qwen/Qwen3-4B@1cfa9a72`, `turn_layout: conversation` in the manifest. Run folder: `runs/qwen3-4b-bird-dev-vllm-multiturn/` (gitignored). Pod cost about $1.75 at $0.89/h: 93 min on this pod (7 min setup, 56 min eval, 28 min idle before it was deleted), plus 25 min on a first pod in the UK, deleted because PyPI downloads there ran at 0.25 MB/s._
+
+The same harness and sampling as the single-message baseline below (5 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn), with one change: each SQL result goes back to the model as its own user message, built with Qwen3's chat template, and each model turn is closed with `<|im_end|>`. That is what SkyRL feeds the model with `generator.use_conversation_multi_turn=true`, which training now uses ([qwen3-small-run.md, "Turn layout"](qwen3-small-run.md#turn-layout-2026-12-14)). The single-message baseline put every turn and result in one assistant message.
+
+| Split | Questions | Layout | Answer correct | SkyRL correct | SkyRL mean score | Format OK | Avg tool calls | Avg turns | Invalid SQL |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | conversation | **58.5%** | **58.0%** | +0.559 | **97.8%** | 1.24 | 2.24 | 5.9% |
+| | | single message | 56.4% | 5.2% | −0.842 | 10.6% | 1.39 | 2.39 | 8.4% |
+| Simple | 925 | conversation | 66.3% | 65.6% | +0.639 | 98.3% | 1.17 | 2.17 | 4.2% |
+| | | single message | 65.1% | 5.1% | −0.870 | 7.9% | 1.37 | 2.37 | 5.7% |
+| Moderate | 464 | conversation | 49.6% | 49.4% | +0.472 | 97.8% | 1.29 | 2.29 | 8.5% |
+| | | single message | 44.6% | 5.0% | −0.817 | 13.4% | 1.39 | 2.39 | 13.3% |
+| Challenging | 145 | conversation | 37.2% | 37.2% | +0.324 | 95.2% | 1.50 | 2.50 | 7.4% |
+| | | single message | 38.6% | 6.9% | −0.745 | 18.6% | 1.52 | 2.52 | 9.5% |
+
+Scores: 890 questions scored 1.0, 611 scored 0.0 and 33 scored −1.0 (bad format; 18 of them never give a `<solution>`).
+
+- **The format failure was the layout.** After a SQL result the model now opens `<think>` 1,897 times out of 1,909 (99.4%); in the single-message run it did 0 times out of 2,144. Format OK among questions that ran SQL: 97.6%, against 0.0%.
+- **The SkyRL score now tracks answer accuracy** (58.0% vs 58.5%) instead of format (5.2%). This, not 5.2%, is the base model's score to beat.
+- **Answer accuracy is about the same:** 58.5% vs 56.4%, a gap of 1.6 standard errors (one standard error ≈ 1.3 points), so not clearly real. Sampling is random in both runs.
+- Slightly fewer tool calls (1.24 vs 1.39); the same share of questions makes at least one (89.4% in both). 4 transcripts contain a SQL timeout (5 before).
+
+**Example** (`bird-dev-439`, "set name of set code ALL"; the same question, answer and SQL in both runs). Single message, scored −1:
+
+```
+<sql>SELECT name FROM sets WHERE code = 'ALL';</sql>
+
+<observation>        0
+Alliances
+<reminder>You have 4 turns left to complete the task.</reminder></observation>
+
+</think>
+
+<solution>SELECT name FROM sets WHERE code = 'ALL';</solution>
+```
+
+Conversation layout, scored 1.0:
+
+```
+<sql>SELECT name FROM sets WHERE code = 'ALL';</sql>
+
+<observation>        0
+Alliances
+<reminder>You have 4 turns left to complete the task.</reminder></observation>
+
+<think>
+Okay, let me process this. The user asked for the set name corresponding to the set code "ALL". I executed the SQL query SELECT name FROM sets WHERE code = 'ALL'; and the observation returned "Alliances". That seems to be the correct answer. [...]
+</think>
+
+<solution>SELECT name FROM sets WHERE code = 'ALL';</solution>
+```
+
+Reproduce the single-message numbers with `dbscout eval --turn-layout single-message`.
+
+## P0 baseline, single-message layout: base Qwen3-4B on BIRD dev
+
+_Run 2026-12-14 on RunPod: one RTX 4090, vLLM 0.35.0, 32 questions in flight, 40 min for all 1,534 questions. Commit `12b2aa5`, model `Qwen/Qwen3-4B@1cfa9a72`. Turn layout: single message (every turn and SQL result in one assistant message; the code had no other layout then, so the manifest has no `turn_layout` field). Superseded by the conversation-layout run above._
 
 Harness: SkyRL's text2sql environment (skyrl-gym 0.4.0), SkyRL's system prompt, 5 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn. Same harness and sampling as the Mac (MLX) run, which was stopped after 17 questions.
 
@@ -23,7 +79,7 @@ Scores: 80 questions scored 1.0, 82 scored 0.0 and 1,372 scored −1.0 (bad form
 
 Of the 1,372 transcripts that fail SkyRL's format check, 1,335 have the same cause: after a SQL result (`</observation>`), the model goes on without opening a new `<think>` block. It usually writes a stray `</think>` and then its answer. SkyRL requires every turn after an observation to start with `<think>`. The other 37 transcripts never give a `<solution>`.
 
-The base model gets the answer right 56.4% of the time but scores only 5.2%, because SkyRL's score counts both answer and format. The first thing RL has to teach is this turn format.
+The base model gets the answer right 56.4% of the time but scores only 5.2%, because SkyRL's score counts both answer and format. The cause turned out to be the single-message layout, not the model: Qwen3-4B writes `<think>` only at the start of an assistant message. With each SQL result in its own user message the model opens `<think>` after 99.4% of results (run above).
 
 ### Mac (MLX) and GPU (vLLM) on the same questions
 
