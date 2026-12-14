@@ -37,6 +37,7 @@ Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.
 | `trainer.policy_mini_batch_size` | 256 | 64 | Kept equal to the batch: one optimizer step per training step, as in the recipe |
 | `data.train_data` | `train.parquet` (653 questions) | `train_filtered.parquet` (359) | SkyRL #2451, option A below |
 | `trainer.epochs` | 30 (2 steps/epoch → 60 steps) | 6 (5 steps/epoch → 30 steps) | 359 // 64 = 5; the train loader drops the last partial batch |
+| `generator.sampling_params.logprobs` | unset (1) | `null` | vLLM 0.23 returned a NaN logprob it could not encode, which stopped the second launch. With the `regular` loss and no off-policy correction, SkyRL v0.3.0 reads rollout logprobs only for a logged metric (checked in `ppo_utils.py`: `REGULAR` is in `LOSSES_WITH_OLD_LOGPROBS`; `off_policy_correction_enabled` is false with the defaults) |
 | `trainer.max_ckpts_to_keep` | unset (keep all) | 1 | Disk cap; resuming needs only the latest |
 | `trainer.export_path` | unset (`~/exports/`) | `$RUN_DIR/exports` | Keep all outputs in one folder |
 | `trainer.logger` | `wandb` | `tensorboard` (`LOGGER=wandb` to switch back) | wandb would need an account key on the pod |
@@ -157,7 +158,7 @@ Pod `qxbrbwmxkii9c8` ran 25.5 minutes (07:32–07:58 UTC, $13.84). With the shar
 
 Spider dev (1,034 questions, share scoring 1.0): **20.8%** before training (mean score −0.520), **67.4%** after step 5 (+0.553).
 
-At step 8, vLLM 0.23's `/inference/v1/generate` could not encode one response as JSON ("Out of range float values are not JSON compliant: nan", most likely a NaN token logprob) and returned HTTP 400. SkyRL treats any 4xx as fatal and the run stopped. Training itself was stable (grad norm ~0.33, entropy ~0.1). The pod was terminated with the step-5 checkpoint on it; the logs, rewards, tensorboard and eval dumps were kept. Candidate fix, not yet tried: `generator.sampling_params.logprobs=null`. This recipe uses the rollout logprobs only for a logged metric (there is no off-policy correction), so the responses would then carry no logprob floats.
+At step 8, vLLM 0.23's `/inference/v1/generate` could not encode one response as JSON ("Out of range float values are not JSON compliant: nan", most likely a NaN token logprob) and returned HTTP 400. SkyRL treats any 4xx as fatal and the run stopped. Training itself was stable (grad norm ~0.33, entropy ~0.1). The pod was terminated with the step-5 checkpoint on it; the logs, rewards, tensorboard and eval dumps were kept. Fix, used from the third launch: `generator.sampling_params.logprobs=null`. This recipe uses the rollout logprobs only for a logged metric (there is no off-policy correction), so the responses would then carry no logprob floats.
 
 ## Not checked without a GPU
 
