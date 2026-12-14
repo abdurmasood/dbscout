@@ -20,6 +20,10 @@ pod_setup.sh ──► qwen3_4b_small.sh ──► dbscout eval (BIRD dev) ─�
 | `scripts/train/reward_log.py` | Turns the training log into `rewards.tsv`: average reward per step (the launch script refreshes it every 2 minutes) |
 | `scripts/train/env.sh` | Paths and pins shared by the scripts |
 | `src/dbscout/setup/train_dbs.py` | New setup step `python -m dbscout.setup train-dbs`: unzips only the SynSQL-2.5M and Spider database folders (1.8 GB) from `data.zip` and makes them read-only |
+| `src/dbscout/data/train_filter.py` | Pure keep/drop rule for training questions (empty correct answer, or depends on today's date) and the checks on the committed dropped list |
+| `src/dbscout/data/skyrl_sql_653_dropped.json` | The 294 dropped training rows: index, `db_id` and reason for each, pinned to `train.parquet`'s SHA-256 |
+| `scripts/train/decide_dropped.py` | Run once, locally, to write that list: executes every correct SQL with skyrl-gym 0.4.0's own executor |
+| `scripts/train/filter_train_data.py` | Builds `train_filtered.parquet` from `train.parquet` and the list (pyarrow; runs in SkyRL's venv from `pod_setup.sh`); fails if the file, a row or the count does not match |
 
 ## Differences from `run_skyrl_sql.sh`
 
@@ -30,7 +34,8 @@ Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.
 | `trainer.policy.model.path` | `Qwen/Qwen2.5-Coder-7B-Instruct` | local snapshot of `Qwen/Qwen3-4B@1cfa9a72` | The model under test, at dbscout's pinned commit (SkyRL has no revision setting, so pass the folder) |
 | `trainer.train_batch_size` | 256 | 64 | Small run |
 | `trainer.policy_mini_batch_size` | 256 | 64 | Kept equal to the batch: one optimizer step per training step, as in the recipe |
-| `trainer.epochs` | 30 (2 steps/epoch → 60 steps) | 3 (10 steps/epoch → 30 steps) | 653 // 64 = 10; the train loader drops the last partial batch |
+| `data.train_data` | `train.parquet` (653 questions) | `train_filtered.parquet` (359) | SkyRL #2451, option A below |
+| `trainer.epochs` | 30 (2 steps/epoch → 60 steps) | 6 (5 steps/epoch → 30 steps) | 359 // 64 = 5; the train loader drops the last partial batch |
 | `trainer.max_ckpts_to_keep` | unset (keep all) | 2 | Disk cap |
 | `trainer.export_path` | unset (`~/exports/`) | `$RUN_DIR/exports` | Keep all outputs in one folder |
 | `trainer.logger` | `wandb` | `tensorboard` (`LOGGER=wandb` to switch back) | wandb would need an account key on the pod |
@@ -44,7 +49,7 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 
 **One harness difference to know about:** the recipe trains with 6 turns, the baseline was scored with 5. The scoring plan below scores with 5 to compare against the baseline.
 
-**Checkpoints are saved more often than the intervals suggest.** SkyRL saves a checkpoint and a Hugging Face export at every epoch end, whatever `ckpt_interval` says (`trainer.py`: `is_epoch_end or step % interval == 0`). Here that is steps 10, 20 and 30. The cap keeps 2 checkpoints; exports are not capped (3 of them).
+**Checkpoints are saved more often than the intervals suggest.** SkyRL saves a checkpoint and a Hugging Face export at every epoch end, whatever `ckpt_interval` says (`trainer.py`: `is_epoch_end or step % interval == 0`). Here that is every 5 steps: 6 checkpoints and 6 exports. The cap keeps 2 checkpoints. SkyRL never prunes exports, so the launch script deletes all but the two newest every 2 minutes; the final one, `global_step_30`, is the one scored.
 
 ## Pod plan
 
@@ -54,7 +59,7 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 | Price | **$4.39 per GPU-hour, $35.12/h for the pod** (read 2026-12-14 with `runpod.get_gpu`; same as 2026-12-13). Stock: MEDIUM overall, LOW in each listed data center. |
 | Image | `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` (RunPod's default PyTorch template: CUDA 12.8.1, SSH, `runpodctl`). The image's own torch is unused; SkyRL brings torch 2.11 in its venv. Create with `minCudaVersion` 12.8. |
 | Container disk | **350 GB**, no volume (arithmetic below). If RunPod refuses that much container disk, use 100 GB container + 300 GB volume and set `WORK=/workspace/work`. |
-| Self-delete timer | **7 hours** (expected 4.6 h + ~50%). Worst case $246. |
+| Self-delete timer | **7 hours** (expected 4.75 h + ~47%). Worst case $246. |
 
 **Disk**
 
@@ -67,7 +72,7 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 | SkyRL: uv cache + venvs (torch, vLLM 0.23, flash-attn, flashinfer) | 30 | estimate; venvs are hard-linked from the cache |
 | dbscout + vLLM 0.35 for scoring | 15 | estimate |
 | Checkpoints: 4.02 B params × 12 bytes (fp32 weights + 2 Adam moments) = 48 GB; 2 kept + 1 being written before cleanup | 145 | SkyRL deletes old ones after saving the new one |
-| Hugging Face exports at steps 10, 20, 30, fp32 worst case 16 GB each | 48 | exports are not capped |
+| Hugging Face exports (fp32 full state dict, 16 GB each): 2 kept + 1 being written | 48 | written every 5 steps; the launch script prunes older ones |
 | Batch dumps (`dump_data_batch=true`), eval dumps, Ray logs | 10 | estimate |
 | **Total** | **282** | 350 GB leaves ~25% for the estimates |
 
@@ -79,19 +84,19 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 | Ray, 2 vLLM engines, FSDP start-up | 5 | |
 | 30 steps × ~6 min | 180 | per step: rollouts ~4 min (320 trajectories, up to 6 turns × 3,000 tokens; the slowest one sets the pace), training ~1.5 min (~1e17 FLOPs on 8 H100s at ~35% use), weight sync and offload ~0.5 min |
 | 7 Spider-dev evals (1,034 questions each) × ~5 min | 35 | before training, then every 5 steps |
-| 3 checkpoints + 3 exports | 5 | ~200 GB written |
+| 6 checkpoints + 6 exports | 10 | ~380 GB written |
 | BIRD dev scoring on the pod (plan below) | 15 | baseline took 40 min on one RTX 4090; 8 H100s are far faster |
 | Copy back, slack | 10 | |
-| **Total** | **~280 (4.6 h)** | **≈ $162** at $35.12/h; plausible range 3.5–6 h, $123–$211 |
+| **Total** | **~285 (4.75 h)** | **≈ $167** at $35.12/h; plausible range 3.5–6 h, $123–$211 |
 
 Check the time per step after step 3 (`timing/` in the log, or the gaps between `rewards.tsv` rows). Above ~10 min per step the run will outlast the timer: extend the deadline or stop. Setting `trainer.eval_interval=10` would save ~15 min ($9).
 
 ## Runbook
 
 1. **Owner's go.** Create the pod with the settings above (`ports="22/tcp"`). Nothing in this repo creates pods.
-2. Get this branch onto the pod: push it and `git clone --branch feat/qwen3-small-grpo-run`, or copy a tarball over the SSH proxy as in earlier RunPod runs.
+2. Get this branch onto the pod without pushing: a `git bundle` or tarball copied over SSH.
 3. Start the timer first: `nohup setsid scripts/train/self_delete.sh 7 > /root/self_delete.log 2>&1 < /dev/null &`. `pod_setup.sh` refuses to run without it.
-4. `scripts/train/pod_setup.sh 2>&1 | tee /root/pod_setup.log`
+4. `scripts/train/pod_setup.sh 2>&1 | tee /root/pod_setup.log` (also builds `train_filtered.parquet`)
 5. `nohup scripts/train/qwen3_4b_small.sh > /root/train.out 2>&1 &`, then watch `$RUN_DIR/rewards.tsv`.
 6. Score BIRD dev (below).
 7. Copy back `rewards.tsv`, `manifest.txt`, `tensorboard/`, the last `train-*.log` and the eval run folder. Weights stay on the pod unless a way to move 8–16 GB is set up.
@@ -113,7 +118,7 @@ Score the final export (`$RUN_DIR/exports/global_step_30/policy`, which includes
 
 SkyRL's reward compares result sets (`frozenset(rows)`). When the correct SQL returns no rows, any query that returns no rows scores 1.0.
 
-Reproduced locally with the pinned skyrl-gym 0.4.0 and the 591 training databases (taken from `data.zip` by range reads): a constant `SELECT 1 WHERE 0` scores 1.0 on **290 of 653** training questions (283 of 540 SynSQL, 7 of 113 Spider). **22** questions depend on today's date (21 use `'now'`, one `CURRENT_TIMESTAMP`); most of them are among the 290. The issue also reports 49 of 1,034 Spider-dev questions (the in-training eval set).
+Reproduced locally with the pinned skyrl-gym 0.4.0 and the 591 training databases (taken from `data.zip` by range reads): a constant `SELECT 1 WHERE 0` scores 1.0 on **290 of 653** training questions (283 of 540 SynSQL, 7 of 113 Spider). **22** questions depend on today's date (21 use `'now'`, one `CURRENT_TIMESTAMP`); 18 of them are among the 290. The issue also reports 49 of 1,034 Spider-dev questions (the in-training eval set).
 
 BIRD dev, the scoring set, is not affected: none of its 1,534 correct queries returns no rows (checked the same way). 16 use the current date (ages from birth dates), but the correct SQL and the model's SQL run at the same moment, so that does not bias the score.
 
@@ -121,11 +126,24 @@ BIRD dev, the scoring set, is not affected: none of its 1,534 correct queries re
 
 | | What | Size | In this first run? |
 |---|---|---|---|
-| **A. Filter the data** | Drop the 290 empty-answer questions and all 22 date-dependent ones → 359 questions. A script runs each correct SQL with skyrl-gym's own executor and writes `train_filtered.parquet` plus the dropped indices; commit the index list so the set does not drift with the date. Run it in SkyRL's venv on the pod (it has pandas and pyarrow; dbscout doesn't, so no new dependency). 359 // 64 = 5 steps per epoch, so `trainer.epochs=6` keeps 30 steps. | ~60 lines + tests for the pure keep/drop function; ~2–3 h with review | **Yes.** Two changed overrides (`data.train_data`, `trainer.epochs`); no change to SkyRL, the env or the reward. |
+| **A. Filter the data (chosen)** | Drop the 290 empty-answer questions and all 22 date-dependent ones → 359 questions. A script runs each correct SQL with skyrl-gym's own executor and writes `train_filtered.parquet` plus the dropped indices; commit the index list so the set does not drift with the date. Run it in SkyRL's venv on the pod (it has pandas and pyarrow; dbscout doesn't, so no new dependency). 359 // 64 = 5 steps per epoch, so `trainer.epochs=6` keeps 30 steps. | ~60 lines + tests for the pure keep/drop function; ~2–3 h with review | **Yes, chosen 2026-12-14.** Two changed overrides (`data.train_data`, `trainer.epochs`); no change to SkyRL, the env or the reward. |
 | B. Override the reward | A dbscout env class (subclass of skyrl-gym's `SQLEnv`) that gives 0 when the correct result is empty, registered in SkyRL through a small dbscout entrypoint that calls `skyrl_gym.envs.register` and then SkyRL's `main_base`; dbscout installed into SkyRL's run with `uv run --with`. | ~40 lines env + ~30 entrypoint + tests; ~1 day, plus a GPU smoke test of the Ray/uv plumbing | Not advised. It also scores right answers 0 on those questions, so all 5 samples tie and GRPO learns nothing from them: the same effect as A, but paying for 44% wasted rollouts. Its one upside: the same wrapper could carry dbscout's read-only SQLite guard into training. |
 | C. Leave it, measure it | Train as the recipe does; afterwards count, from the batch dumps, how often final answers return no rows. | Analysis only | Default if A isn't ready. |
 
-**Recommendation: A, in this first run.** The usual reason to keep the recipe unchanged, comparing against upstream's curves, doesn't apply: upstream's curves are for a 7B Coder model at batch 256. With 44% of prompts rewarding "return nothing", a drop or rise on BIRD dev couldn't be told apart from reward hacking, which is the question this run exists to answer. If the owner prefers the recipe untouched, run C now and A next.
+**Chosen: A** (owner's decision, 2026-12-14). Why: upstream's curves are for a 7B Coder model at batch 256, so keeping the recipe unchanged buys no comparison; and with 44% of prompts rewarding "return nothing", a drop or rise on BIRD dev couldn't be told apart from reward hacking, which is the question this run exists to answer.
+
+**Result of the filter** (`decide_dropped.py`, run once on 2026-12-14 with skyrl-gym 0.4.0's `execute_sql_wrapper_single`, the code that scores rewards):
+
+| | Questions |
+|---|---:|
+| Training set | 653 (540 SynSQL, 113 Spider) |
+| Dropped: depends on today's date (checked first) | 22 |
+| Dropped: correct SQL returns no rows (and not date-dependent) | 272 |
+| **Kept** | **359** (253 SynSQL, 106 Spider) |
+
+Each question's database is found by `db_id` under both roots and must exist in exactly the one its `data` column names (`data_source` says `synsql` for all 653 rows, so it can't tell them apart). The list is committed, with each row's index, `db_id` and reason and the SHA-256 of `train.parquet`, so the training set does not change with the date; `filter_train_data.py` refuses a different `train.parquet`, an out-of-range or repeated index, a `db_id` mismatch or a wrong row count.
+
+**Why so many correct answers are empty:** SynSQL's databases are tiny. Across the 530 used here, tables hold a median of 2 rows (max 16), so most filtered queries match nothing; 86 of the 283 empty SynSQL answers come from databases with no rows at all.
 
 ## Not checked without a GPU
 
