@@ -5,6 +5,9 @@
 # Run from the dbscout checkout on the pod, after starting the self-delete timer:
 #   nohup setsid scripts/train/self_delete.sh 7 > /root/self_delete.log 2>&1 < /dev/null &
 #   scripts/train/pod_setup.sh 2>&1 | tee /root/pod_setup.log
+# With TRAIN_SET=bird (env.sh), first copy ~/data/bird_train/train_filtered.parquet
+# from the Mac to $BIRD_TRAIN_FILE; this script then also unzips BIRD train's
+# databases (32.4 GB) from data.zip and checks them.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,6 +27,12 @@ echo "GPUs: $gpus; driver supports CUDA $driver_cuda"
 [[ "$gpus" == 8 ]] || { echo "Expected 8 GPUs (2 vLLM engines x TP4), got $gpus" >&2; exit 1; }
 python3 -c "import sys; sys.exit(tuple(map(int, '$driver_cuda'.split('.'))) < (12, 8))" \
     || { echo "SkyRL v0.3.0 needs a driver for CUDA 12.8 or newer" >&2; exit 1; }
+case "$TRAIN_SET" in
+    skyrl) ;;
+    bird) [[ -f "$BIRD_TRAIN_FILE" ]] \
+        || { echo "TRAIN_SET=bird: copy train_filtered.parquet to $BIRD_TRAIN_FILE first" >&2; exit 1; } ;;
+    *) echo "TRAIN_SET must be skyrl or bird, not $TRAIN_SET" >&2; exit 1 ;;
+esac
 mkdir -p "$WORK" "$RUN_DIR"
 
 step "System packages"
@@ -44,6 +53,9 @@ uv sync --locked
 uv run python -m dbscout.setup disk
 uv run python -m dbscout.setup data
 uv run python -m dbscout.setup train-dbs
+if [[ "$TRAIN_SET" == bird ]]; then
+    uv run python -m dbscout.setup bird-train-dbs
+fi
 uv run python -m dbscout.setup bird-dev
 uv run python -m dbscout.setup model
 [[ -f "$QWEN3_SNAPSHOT/config.json" ]] || { echo "No model at $QWEN3_SNAPSHOT" >&2; exit 1; }
@@ -80,7 +92,11 @@ assert versions["skyrl-gym"] == "0.4.0", "SkyRL must use the skyrl-gym dbscout p
 assert torch.cuda.device_count() == 8, f"torch sees {torch.cuda.device_count()} GPUs"
 
 # Mirrors how skyrl_gym/envs/sql/env.py finds each row's database.
-subdirs = {"synsql": "SynSQL-2.5M/databases", "spider": "spider/database"}
+subdirs = {
+    "synsql": "SynSQL-2.5M/databases",
+    "spider": "spider/database",
+    "bird": "bird/train/train_databases",
+}
 db_root = os.path.join(sys.argv[1], "db_files", "data")
 for split in ("train", "train_filtered", "validation"):
     rows = pd.read_parquet(os.path.join(sys.argv[1], f"{split}.parquet"))
@@ -92,6 +108,12 @@ for split in ("train", "train_filtered", "validation"):
     print(f"{split}: {len(rows)} rows, {len(missing)} missing databases")
     assert not missing, sorted(missing)[:5]
 EOF
+
+if [[ "$TRAIN_SET" == bird ]]; then
+    step "BIRD train: rows, databases, a sample of correct SQL, the SQL time limit"
+    "$SKYRL_VENV/bin/python" "$REPO_ROOT/scripts/train/check_bird_train.py" \
+        "$BIRD_TRAIN_FILE" "$DBSCOUT_DATA/db_files/data"
+fi
 
 step "Ready. Free disk:"
 df -h "$WORK" | tail -1

@@ -10,6 +10,11 @@ export SKYRL_DIR="${SKYRL_DIR:-$WORK/SkyRL}"
 export SKYRL_VENV="${SKYRL_VENV:-$WORK/venvs/skyrl}"
 export RUN_DIR="${RUN_DIR:-$WORK/runs/qwen3-4b-small}"
 export TIMER_DEADLINE_FILE="${TIMER_DEADLINE_FILE:-/root/self_delete.deadline}"
+# What to train on: "skyrl" (SkyRL-SQL-653 after filtering, launches 1-4) or "bird"
+# (BIRD train after filtering, built on the Mac by build_bird_train.py and copied to
+# BIRD_TRAIN_FILE before pod_setup.sh runs).
+export TRAIN_SET="${TRAIN_SET:-skyrl}"
+export BIRD_TRAIN_FILE="${BIRD_TRAIN_FILE:-$DBSCOUT_DATA/bird_train/train_filtered.parquet}"
 
 # SkyRL v0.3.0 is the only release that pins skyrl-gym==0.4.0, which dbscout pins.
 export SKYRL_REPO="https://github.com/skyrl-project/SkyRL.git"

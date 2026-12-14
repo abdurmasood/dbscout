@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Small GRPO run of Qwen3-4B on SkyRL-SQL-653, on one 8xH100 pod.
+# Small GRPO run of Qwen3-4B on SkyRL-SQL-653 or BIRD train, on one 8xH100 pod.
 #
 # A copy of SkyRL's examples/train/text_to_sql/run_skyrl_sql.sh at skyrl-v0.3.0
 # (commit f5bc3b7). Every line that differs from it is marked "recipe:" with the
 # original value; docs/qwen3-small-run.md says why. Run scripts/train/pod_setup.sh
 # first. Extra Hydra-style overrides can be appended as arguments.
 #
-#   scripts/train/qwen3_4b_small.sh
+#   scripts/train/qwen3_4b_small.sh                  # SkyRL-SQL-653 (launches 1-4)
+#   TRAIN_SET=bird scripts/train/qwen3_4b_small.sh   # BIRD train (launch 5)
+#
+# Both stop after exactly 30 steps. Only the training file, the epoch count and the
+# save intervals differ between the two (the TRAIN_SET block below).
 #
 # Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
 # per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
@@ -31,16 +35,38 @@ TP_SIZE=4
 MAX_INPUT_LENGTH=29000
 MAX_GENERATE_LENGTH=3000
 TRAIN_BATCH_SIZE=64                     # recipe: 256
-# Train on the 359 of 653 questions left after dropping those whose correct SQL
-# returns no rows or reads the date (SkyRL issue #2451; pod_setup.sh writes it).
-TRAIN_FILE="$DATA_DIR/train_filtered.parquet"  # recipe: train.parquet
-# 359 // 64 = 5 steps per epoch (the train loader drops the last partial batch),
-# so 6 epochs = 30 steps.
-EPOCHS=6                                # recipe: 30 (653 // 256 = 2 steps x 30 = 60 steps)
+MAX_STEPS=30                            # recipe: unset (epochs decide)
+case "$TRAIN_SET" in
+    skyrl)
+        # The 359 of 653 questions left after dropping those whose correct SQL
+        # returns no rows or reads the date (SkyRL issue #2451; pod_setup.sh writes it).
+        TRAIN_FILE="$DATA_DIR/train_filtered.parquet"  # recipe: train.parquet
+        TRAIN_DATABASES="$DB_PATH/SynSQL-2.5M/databases"
+        # 359 // 64 = 5 steps per epoch (the train loader drops the last partial
+        # batch), so 6 epochs = 30 steps.
+        EPOCHS=6                        # recipe: 30 (653 // 256 = 2 steps x 30 = 60 steps)
+        # SkyRL also saves at every epoch end, here every 5 steps.
+        CKPT_INTERVAL=60
+        HF_SAVE_INTERVAL=30
+        ;;
+    bird)
+        # The 8,774 of 9,428 BIRD train questions kept by build_bird_train.py.
+        # SkyRL then drops prompts over max_prompt_length (6,000 tokens): 456 of
+        # them, measured with Qwen3-4B's chat template, leaving 8,318.
+        TRAIN_FILE="$BIRD_TRAIN_FILE"
+        TRAIN_DATABASES="$DB_PATH/bird/train/train_databases"
+        # 8,318 // 64 = 129 steps per epoch; MAX_STEPS stops at 30.
+        EPOCHS=1
+        # No epoch end within 30 steps, so save every 10: exports at 10, 20 and 30.
+        CKPT_INTERVAL=10
+        HF_SAVE_INTERVAL=10
+        ;;
+    *) echo "TRAIN_SET must be skyrl or bird, not $TRAIN_SET" >&2; exit 1 ;;
+esac
 # wandb needs an account key on the pod; tensorboard writes local files instead.
 LOGGER="${LOGGER:-tensorboard}"         # recipe: wandb
 
-for path in "$MODEL_PATH/config.json" "$TRAIN_FILE" "$DB_PATH/SynSQL-2.5M/databases"; do
+for path in "$MODEL_PATH/config.json" "$TRAIN_FILE" "$TRAIN_DATABASES" "$DB_PATH/spider/database"; do
     [[ -e "$path" ]] || { echo "Missing $path; run scripts/train/pod_setup.sh first" >&2; exit 1; }
 done
 
@@ -73,7 +99,8 @@ DISK_LIMIT_PERCENT=90
     echo "dbscout commit: $(git -C "$REPO_ROOT" rev-parse HEAD)$(git -C "$REPO_ROOT" diff --quiet || echo ' (dirty)')"
     echo "SkyRL commit: $(git -C "$SKYRL_DIR" rev-parse HEAD)"
     echo "model: $MODEL_PATH"
-    (cd "$DATA_DIR" && sha256sum train.parquet train_filtered.parquet validation.parquet)
+    echo "train set: $TRAIN_SET"
+    sha256sum "$TRAIN_FILE" "$DATA_DIR/validation.parquet"
     nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
     echo "extra overrides: $*"
 } > "$RUN_DIR/manifest.txt"
@@ -82,8 +109,8 @@ refresh_rewards() {
     python3 "$REPO_ROOT/scripts/train/reward_log.py" "$LOG" > "$RUN_DIR/rewards.tsv.tmp" \
         && mv "$RUN_DIR/rewards.tsv.tmp" "$RUN_DIR/rewards.tsv"
 }
-# SkyRL exports at every epoch end (here every 5 steps, fp32, ~16 GB each) and never
-# prunes exports. Keep the two newest, so a complete one survives while the next is written.
+# SkyRL exports every HF_SAVE_INTERVAL steps and at every epoch end (fp32, ~16 GB
+# each) and never prunes exports. Keep the two newest, so a complete one survives while the next is written.
 prune_exports() {
     find "$EXPORT_PATH" -mindepth 1 -maxdepth 1 -type d -name 'global_step_*' 2> /dev/null \
         | sort -V | sed '$d' | sed '$d' | xargs -r rm -rf
@@ -124,6 +151,7 @@ cd "$SKYRL_DIR"
   data.val_data="['$DATA_DIR/validation.parquet']" \
   trainer.policy.model.path="$MODEL_PATH" \
   trainer.epochs=$EPOCHS \
+  trainer.max_training_steps=$MAX_STEPS `# recipe: unset` \
   trainer.placement.colocate_all=true \
   trainer.strategy=fsdp \
   trainer.policy.fsdp_config.cpu_offload=false \
@@ -143,8 +171,8 @@ cd "$SKYRL_DIR"
   trainer.policy.optimizer_config.lr=1.0e-6 \
   trainer.policy_mini_batch_size=$TRAIN_BATCH_SIZE `# recipe: 256` \
   trainer.algorithm.use_kl_loss=false \
-  trainer.ckpt_interval=60 \
-  trainer.hf_save_interval=30 \
+  trainer.ckpt_interval=$CKPT_INTERVAL `# recipe: 60` \
+  trainer.hf_save_interval=$HF_SAVE_INTERVAL `# recipe: 30` \
   trainer.max_ckpts_to_keep=1 `# recipe: unset (-1, keep all)` \
   trainer.export_path="$EXPORT_PATH" `# recipe: unset` \
   trainer.dump_data_batch=true \

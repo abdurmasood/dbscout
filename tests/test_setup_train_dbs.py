@@ -8,12 +8,16 @@ from dbscout.setup.__main__ import main
 from dbscout.setup.errors import InsufficientSpaceError, MissingInputError
 from dbscout.setup.paths import DataLayout
 from dbscout.setup.pins import OMNISQL_DATABASES
-from dbscout.setup.train_dbs import prepare_training_databases
+from dbscout.setup.train_dbs import (
+    BIRD_TRAIN_DATABASE_PREFIXES,
+    prepare_training_databases,
+)
 from tests.conftest import create_orders_db
 
 SYNSQL_DB = "data/SynSQL-2.5M/databases/shop/shop.sqlite"
 SPIDER_DB = "data/spider/database/concert/concert.sqlite"
 SPIDER_SCHEMA = "data/spider/database/concert/schema.sql"
+BIRD_TRAIN_DB = "data/bird/train/train_databases/y/y.sqlite"
 
 
 def make_archive(tmp_path: Path) -> Path:
@@ -26,7 +30,9 @@ def make_archive(tmp_path: Path) -> Path:
         archive.writestr(SPIDER_SCHEMA, "CREATE TABLE concert (id INTEGER);")
         archive.writestr("data/SynSQL-2.5M/data.json", "[]")
         archive.writestr("data/spider/test_database/x/x.sqlite", "")
-        archive.writestr("data/bird/train/train_databases/y/y.sqlite", "")
+        archive.write(shop_db, BIRD_TRAIN_DB)
+        archive.writestr("data/bird/train/train.json", "[]")
+        archive.writestr("data/bird/dev_20240627/dev_databases/z/z.sqlite", "")
     return archive_path
 
 
@@ -62,6 +68,17 @@ def test_unzips_only_the_synsql_and_spider_database_folders(
             "spider/database/concert/schema.sql",
         ]
     )
+
+
+def test_bird_train_unzips_only_the_bird_train_database_folder(
+    layout: DataLayout,
+) -> None:
+    count = prepare_training_databases(layout, BIRD_TRAIN_DATABASE_PREFIXES)
+
+    assert count == 1
+    assert unzipped_files(layout.unzipped) == ["bird/train/train_databases/y/y.sqlite"]
+    mode = (layout.db_files / BIRD_TRAIN_DB).stat().st_mode
+    assert not mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
 
 
 def test_makes_the_unzipped_databases_read_only(layout: DataLayout) -> None:
@@ -111,4 +128,15 @@ def test_cli_step_reports_a_missing_data_zip(
     monkeypatch.setenv("DBSCOUT_DATA", str(tmp_path / "sql"))
 
     assert main(["train-dbs"]) == 1
+    assert "run `just data` first" in capsys.readouterr().err
+
+
+def test_bird_train_cli_step_reports_a_missing_data_zip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("DBSCOUT_DATA", str(tmp_path / "sql"))
+
+    assert main(["bird-train-dbs"]) == 1
     assert "run `just data` first" in capsys.readouterr().err
