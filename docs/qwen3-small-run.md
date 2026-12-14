@@ -183,6 +183,10 @@ BIRD dev, all 1,534 questions (`dbscout eval --engine vllm`, 5 turns), against t
 
 Training taught the tag format, not better SQL: answer accuracy is flat, and the SkyRL score rose because format failures went away. The model also stopped using the database: 0.07 tool calls per question, and 1,466 of 1,534 episodes are one turn. All 68 episodes that made a tool call fail format. SkyRL's `verify_format_and_extract` requires the text after every `</observation>` to start with `<think>`; 41 of the 68 have a `</think>` with no opening tag at that point. Since that rule scores any multi-turn answer −1, GRPO most likely learned to skip the tool. The cause was the turn layout, not the model's SQL: see "Turn layout" below.
 
+## Fourth launch (2026-12-14): conversation layout, no gain
+
+The same recipe with `generator.use_conversation_multi_turn=true`, trained again from the base model. Pod `lx9s3xt9k93c65`, 12:15–13:54 UTC (98 min, about $57). All 30 steps finished in about 79 minutes (about 2.6 minutes per step, the 7 Spider-dev evals included). The model kept querying the database (90.6% of Spider-dev answers at step 30, against 1.9% in the third launch), but BIRD dev answer accuracy stayed at 58.4% against the base model's 58.5%. Full numbers: [results.md](results.md#p2-fourth-launch-qwen3-4b-after-30-grpo-steps-in-the-conversation-layout).
+
 ## Turn layout (2026-12-14)
 
 With `use_conversation_multi_turn=false`, every model turn and SQL result is appended to one assistant message. Qwen3-4B writes `<think>` only as the first token of an assistant message; after `</observation>` inside one, it writes `</think>` instead, so SkyRL's format check (`skyrl_gym/envs/sql/utils.py`, lines 38–41) fails every answer that ran a query. The base model's BIRD dev baseline and both training runs used that layout. With each observation in its own user message, the probability of `<think>` as the next token was 1.000 in 6 of 6 MLX tests.
