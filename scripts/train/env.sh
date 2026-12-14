@@ -15,6 +15,9 @@ export TIMER_DEADLINE_FILE="${TIMER_DEADLINE_FILE:-/root/self_delete.deadline}"
 # BIRD_TRAIN_FILE before pod_setup.sh runs).
 export TRAIN_SET="${TRAIN_SET:-skyrl}"
 export BIRD_TRAIN_FILE="${BIRD_TRAIN_FILE:-$DBSCOUT_DATA/bird_train/train_filtered.parquet}"
+# Which reward environment scores the samples: "skyrl" (skyrl-gym's text2sql,
+# launches 1-5) or "dbscout" (dbscout.gym, docs/gym-v1.md).
+export GYM="${GYM:-skyrl}"
 
 # SkyRL v0.3.0 is the only release that pins skyrl-gym==0.4.0, which dbscout pins.
 export SKYRL_REPO="https://github.com/skyrl-project/SkyRL.git"

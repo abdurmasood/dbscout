@@ -8,9 +8,12 @@
 #
 #   scripts/train/qwen3_4b_small.sh                  # SkyRL-SQL-653 (launches 1-4)
 #   TRAIN_SET=bird scripts/train/qwen3_4b_small.sh   # BIRD train (launch 5)
+#   GYM=dbscout TRAIN_SET=bird scripts/train/qwen3_4b_small.sh   # dbscout's gym
 #
 # Both stop after exactly 30 steps. Only the training file, the epoch count and the
-# save intervals differ between the two (the TRAIN_SET block below).
+# save intervals differ between the two (the TRAIN_SET block below). GYM picks the
+# reward environment (the GYM block below; docs/gym-v1.md); its optional waste
+# penalty is an extra argument, e.g. dbscout.waste_penalty=0.05.
 #
 # Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
 # per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
@@ -63,6 +66,21 @@ case "$TRAIN_SET" in
         ;;
     *) echo "TRAIN_SET must be skyrl or bird, not $TRAIN_SET" >&2; exit 1 ;;
 esac
+case "$GYM" in
+    skyrl)
+        ENTRYPOINT=skyrl.train.entrypoints.main_base
+        ENV_CLASS=text2sql
+        ;;
+    dbscout)
+        # Registers dbscout.gym's env, then runs SkyRL's trainer. SkyRL exports
+        # PYTHONPATH to its Ray workers only with SKYRL_PYTHONPATH_EXPORT=1.
+        ENTRYPOINT=dbscout.gym.skyrl_entrypoint
+        ENV_CLASS=dbscout_sql
+        export PYTHONPATH="$REPO_ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+        export SKYRL_PYTHONPATH_EXPORT=1
+        ;;
+    *) echo "GYM must be skyrl or dbscout, not $GYM" >&2; exit 1 ;;
+esac
 # wandb needs an account key on the pod; tensorboard writes local files instead.
 LOGGER="${LOGGER:-tensorboard}"         # recipe: wandb
 
@@ -100,6 +118,7 @@ DISK_LIMIT_PERCENT=90
     echo "SkyRL commit: $(git -C "$SKYRL_DIR" rev-parse HEAD)"
     echo "model: $MODEL_PATH"
     echo "train set: $TRAIN_SET"
+    echo "gym: $GYM ($ENTRYPOINT, env_class=$ENV_CLASS)"
     sha256sum "$TRAIN_FILE" "$DATA_DIR/validation.parquet"
     nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
     echo "extra overrides: $*"
@@ -145,7 +164,7 @@ trap 'kill "$refresher" 2> /dev/null || true; refresh_rewards || true' EXIT
 cd "$SKYRL_DIR"
 # The venv holds exactly SkyRL's uv.lock with the fsdp extra (pod_setup.sh: uv sync
 # --frozen --extra fsdp). recipe: uv run --isolated --extra fsdp -m ...
-"$SKYRL_VENV/bin/python" -m skyrl.train.entrypoints.main_base \
+"$SKYRL_VENV/bin/python" -m "$ENTRYPOINT" `# recipe: skyrl.train.entrypoints.main_base` \
   trainer.algorithm.advantage_estimator="grpo" \
   data.train_data="['$TRAIN_FILE']" \
   data.val_data="['$DATA_DIR/validation.parquet']" \
@@ -180,7 +199,7 @@ cd "$SKYRL_DIR"
   generator.inference_engine.run_engines_locally=true \
   generator.inference_engine.weight_sync_backend=nccl \
   generator.batched=false \
-  environment.env_class=text2sql \
+  environment.env_class=$ENV_CLASS `# recipe: text2sql` \
   generator.use_conversation_multi_turn=true `# recipe: false` \
   generator.append_eos_token_after_stop_str_in_multi_turn=true `# recipe: unset (default true)` \
   generator.n_samples_per_prompt=5 \
