@@ -37,12 +37,12 @@ Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.
 | `trainer.policy_mini_batch_size` | 256 | 64 | Kept equal to the batch: one optimizer step per training step, as in the recipe |
 | `data.train_data` | `train.parquet` (653 questions) | `train_filtered.parquet` (359) | SkyRL #2451, option A below |
 | `trainer.epochs` | 30 (2 steps/epoch → 60 steps) | 6 (5 steps/epoch → 30 steps) | 359 // 64 = 5; the train loader drops the last partial batch |
-| `trainer.max_ckpts_to_keep` | unset (keep all) | 2 | Disk cap |
+| `trainer.max_ckpts_to_keep` | unset (keep all) | 1 | Disk cap; resuming needs only the latest |
 | `trainer.export_path` | unset (`~/exports/`) | `$RUN_DIR/exports` | Keep all outputs in one folder |
 | `trainer.logger` | `wandb` | `tensorboard` (`LOGGER=wandb` to switch back) | wandb would need an account key on the pod |
 | `trainer.project_name`, `run_name` | `skyrlsql`, `skyrlsql_repro` | `dbscout`, `qwen3_4b_small` | Labels only |
 | Data, database and checkpoint paths | `$HOME/...` | under `$WORK` | Pod layout |
-| `uv run` flags | `--isolated --extra fsdp` | adds `--frozen` | Install exactly SkyRL's `uv.lock` (checked consistent with its pyproject), never re-resolve on the pod |
+| How it starts | `uv run --isolated --extra fsdp -m ...` | `$SKYRL_VENV/bin/python -m ...`, with Ray's uv hook off | `pod_setup.sh` builds that venv once from SkyRL's `uv.lock` (`uv sync --frozen --extra fsdp`) and every Ray worker shares it. Under `uv run`, Ray has each worker build its own copy; see the first launch below |
 
 Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated, n = 5, 6 turns, prompt 6,000 / input 29,000 / 3,000 tokens per turn, lr 1e-6, no KL, temperature 0.6, top-p 0.95, `use_conversation_multi_turn=false`, eval on Spider dev before training and every 5 steps.
 
@@ -50,7 +50,7 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 
 **One harness difference to know about:** the recipe trains with 6 turns, the baseline was scored with 5. The scoring plan below scores with 5 to compare against the baseline.
 
-**Checkpoints are saved more often than the intervals suggest.** SkyRL saves a checkpoint and a Hugging Face export at every epoch end, whatever `ckpt_interval` says (`trainer.py`: `is_epoch_end or step % interval == 0`). Here that is every 5 steps: 6 checkpoints and 6 exports. The cap keeps 2 checkpoints. SkyRL never prunes exports, so the launch script deletes all but the two newest every 2 minutes; the final one, `global_step_30`, is the one scored.
+**Checkpoints are saved more often than the intervals suggest.** SkyRL saves a checkpoint and a Hugging Face export at every epoch end, whatever `ckpt_interval` says (`trainer.py`: `is_epoch_end or step % interval == 0`). Here that is every 5 steps: 6 checkpoints and 6 exports. The cap keeps 1 checkpoint (2 on disk while the next is written). SkyRL never prunes exports, so the launch script deletes all but the two newest every 2 minutes; the final one, `global_step_30`, is the one scored.
 
 ## Pod plan
 
@@ -70,12 +70,12 @@ Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated,
 | Training databases (SynSQL 0.94 + Spider 0.88) | 1.8 | sizes in `data.zip`'s directory |
 | BIRD dev, for scoring | 1.7 | pinned size |
 | Qwen3-4B | 8.1 | pinned size |
-| SkyRL: uv cache + venvs (torch, vLLM 0.23, flash-attn, flashinfer) | 30 | estimate; venvs are hard-linked from the cache |
-| dbscout + vLLM 0.35 for scoring | 15 | estimate |
-| Checkpoints: 4.02 B params × 12 bytes (fp32 weights + 2 Adam moments) = 48 GB; 2 kept + 1 being written before cleanup | 145 | SkyRL deletes old ones after saving the new one |
+| SkyRL: uv cache + one venv (torch, vLLM 0.23, flash-attn, flashinfer) | 41 | measured on the pod: 25 cache + 16 venv; uv cannot hardlink on RunPod's disk, so the venv is a full copy |
+| dbscout + vLLM 0.35 for scoring | 18 | venv 8.9 measured, cache estimated |
+| Checkpoints: 4.02 B params × 12 bytes (fp32 weights + 2 Adam moments) = 48 GB; 1 kept + 1 being written before cleanup | 96 | SkyRL deletes old ones after saving the new one |
 | Hugging Face exports (fp32 full state dict, 16 GB each): 2 kept + 1 being written | 48 | written every 5 steps; the launch script prunes older ones |
 | Batch dumps (`dump_data_batch=true`), eval dumps, Ray logs | 10 | estimate |
-| **Total** | **282** | 350 GB leaves ~25% for the estimates |
+| **Total** | **247** | 70% of 350 GB. The launch script stops training and deletes the pod 10 minutes later if the disk passes 90% |
 
 **Time and cost** (estimates; nothing here has run on a GPU yet)
 
@@ -142,6 +142,10 @@ BIRD dev, the scoring set, is not affected: none of its 1,534 correct queries re
 Each question's database is found by `db_id` under both roots and must exist in exactly the one its `data` column names (`data_source` says `synsql` for all 653 rows, so it can't tell them apart). The list is committed, with each row's index, `db_id` and reason and the SHA-256 of `train.parquet`, so the training set does not change with the date; `filter_train_data.py` refuses a different `train.parquet`, an out-of-range or repeated index, a `db_id` mismatch or a wrong row count.
 
 **Why so many correct answers are empty:** SynSQL's databases are tiny. Across the 530 used here, tables hold a median of 2 rows (max 16), so most filtered queries match nothing; 86 of the 283 empty SynSQL answers come from databases with no rows at all.
+
+## First launch (2026-12-14): crashed at startup
+
+Pod `98snfx74y7pgos` ran 18 minutes (07:08–07:26 UTC, $10.41). `pod_setup.sh` passed every check in 4 minutes, then training failed before step 1 with `ActorUnschedulableError`: the disk filled while Ray started its workers. The launch then used `uv run --isolated`, so Ray's uv hook had each worker run `uv run --isolated` again and build its own ~16 GB environment, and uv logged "Failed to hardlink files; falling back to full copy". About 20 copies filled the 350 GB disk. The launch script now starts SkyRL with the venv's own Python and turns Ray's uv hook off (`RAY_ENABLE_UV_RUN_RUNTIME_ENV=0`, `RAY_RUNTIME_ENV_HOOK` unset; Ray 2.56 only applies the hook to a driver started by `uv run` or when that variable is set). SkyRL's `ray.init` passes only environment variables, so workers inherit the driver's interpreter.
 
 ## Not checked without a GPU
 

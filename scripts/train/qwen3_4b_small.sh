@@ -10,7 +10,9 @@
 #
 # Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
 # per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
-# most 2 resumable checkpoints), exports/ (Hugging Face weights) and manifest.txt.
+# most 1 resumable checkpoint), exports/ (Hugging Face weights) and manifest.txt.
+# If the work disk passes 90%, the refresher stops training, saves the logs to
+# $RUN_DIR/disk_guard/ and brings the self-delete deadline forward to 10 minutes away.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -45,9 +47,14 @@ done
 mkdir -p "$RUN_DIR"
 LOG="$RUN_DIR/train-$(date -u +%Y%m%dT%H%M%SZ).log"
 export TENSORBOARD_DIR="$RUN_DIR/tensorboard"
-# Lets Ray workers start in the same uv environment as the driver (SkyRL install docs).
-export RAY_RUNTIME_ENV_HOOK=ray._private.runtime_env.uv_runtime_env_hook.hook
-export UV_PYTHON="$SKYRL_PYTHON"
+# Every Ray worker runs the driver's interpreter, the venv pod_setup.sh built. Under
+# `uv run`, Ray's uv hook makes each worker build its own copy of the environment
+# (~16 GB); on RunPod's overlay disk uv cannot hardlink, so ~20 full copies filled
+# 350 GB at startup on 2026-12-14. Ray enables that hook for any driver started by
+# `uv run`, or when RAY_RUNTIME_ENV_HOOK is set; rule out both.
+unset RAY_RUNTIME_ENV_HOOK
+export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
+DISK_LIMIT_PERCENT=90
 
 {
     echo "started: $(date -u +%FT%TZ)"
@@ -70,14 +77,37 @@ prune_exports() {
     find "$EXPORT_PATH" -mindepth 1 -maxdepth 1 -type d -name 'global_step_*' 2> /dev/null \
         | sort -V | sed '$d' | sed '$d' | xargs -r rm -rf
 }
+disk_percent() {
+    df -P "$WORK" | awk 'NR == 2 { sub("%", "", $5); print $5 }'
+}
+# A full disk crashes training and can leave the pod billing; stop well before that.
+# The pod is deleted 10 minutes later by self_delete.sh, leaving time to copy logs off.
+disk_guard() {
+    local used
+    used=$(disk_percent)
+    (( used <= DISK_LIMIT_PERCENT )) && return 0
+    echo "$(date -u +%FT%TZ) disk ${used}% > ${DISK_LIMIT_PERCENT}%: stopping training" \
+        | tee -a "$RUN_DIR/disk_guard.log" >> "$LOG"
+    pkill -f skyrl.train.entrypoints.main_base || true
+    "$SKYRL_VENV/bin/ray" stop --force > /dev/null 2>&1 || true
+    mkdir -p "$RUN_DIR/disk_guard"
+    cp -r /tmp/skyrl-logs /tmp/ray/session_latest/logs/raylet.err "$RUN_DIR/disk_guard/" 2> /dev/null || true
+    du -xsh "$WORK"/* /tmp/ray > "$RUN_DIR/disk_guard/du.txt" 2>&1 || true
+    echo $(( $(date +%s) + 600 )) > "$TIMER_DEADLINE_FILE"
+}
 # Detached from stdout so a sleeping refresher never holds the caller's pipe open.
-(while sleep 120; do refresh_rewards || true; prune_exports || true; done) > /dev/null 2>&1 &
+(while sleep 120; do
+    refresh_rewards || true
+    prune_exports || true
+    disk_guard || true
+done) > /dev/null 2>&1 &
 refresher=$!
 trap 'kill "$refresher" 2> /dev/null || true; refresh_rewards || true' EXIT
 
 cd "$SKYRL_DIR"
-# --frozen: install exactly SkyRL's uv.lock, never re-resolve on the pod. recipe: no --frozen
-uv run --isolated --frozen --extra fsdp -m skyrl.train.entrypoints.main_base \
+# The venv holds exactly SkyRL's uv.lock with the fsdp extra (pod_setup.sh: uv sync
+# --frozen --extra fsdp). recipe: uv run --isolated --extra fsdp -m ...
+"$SKYRL_VENV/bin/python" -m skyrl.train.entrypoints.main_base \
   trainer.algorithm.advantage_estimator="grpo" \
   data.train_data="['$TRAIN_FILE']" \
   data.val_data="['$DATA_DIR/validation.parquet']" \
@@ -104,7 +134,7 @@ uv run --isolated --frozen --extra fsdp -m skyrl.train.entrypoints.main_base \
   trainer.algorithm.use_kl_loss=false \
   trainer.ckpt_interval=60 \
   trainer.hf_save_interval=30 \
-  trainer.max_ckpts_to_keep=2 `# recipe: unset (-1, keep all)` \
+  trainer.max_ckpts_to_keep=1 `# recipe: unset (-1, keep all)` \
   trainer.export_path="$EXPORT_PATH" `# recipe: unset` \
   trainer.dump_data_batch=true \
   generator.inference_engine.backend=vllm \
