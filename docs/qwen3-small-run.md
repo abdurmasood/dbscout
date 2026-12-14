@@ -25,6 +25,9 @@ pod_setup.sh ──► qwen3_4b_small.sh ──► dbscout eval (BIRD dev) ─�
 | `src/dbscout/data/skyrl_sql_653_dropped.json` | The 294 dropped training rows: index, `db_id` and reason for each, pinned to `train.parquet`'s SHA-256 |
 | `scripts/train/decide_dropped.py` | Run once, locally, to write that list: executes every correct SQL with skyrl-gym 0.4.0's own executor |
 | `scripts/train/filter_train_data.py` | Builds `train_filtered.parquet` from `train.parquet` and the list (pyarrow; runs in SkyRL's venv from `pod_setup.sh`); fails if the file, a row or the count does not match |
+| `TRAIN_SET=bird` (`env.sh`) | Trains on BIRD train instead (fifth launch). `pod_setup.sh` then also runs `python -m dbscout.setup bird-train-dbs` (unzips BIRD train's 69 databases, 32.4 GB, from `data.zip`) and `check_bird_train.py`; the launch script switches the training file, `epochs=1` and saves every 10 steps |
+| `scripts/train/check_bird_train.py` | On the pod: the copied BIRD parquet's SHA-256 and 8,774 rows, every database in place, 64 sampled correct SQLs return rows, and the SQL tool cuts a slow query on the 129M-row table at 5 s |
+| `scripts/train/zero_signal.py` | Per step, the share of GRPO groups whose 5 samples all scored the same (advantage 0), from the batch dumps (`dump_data_batch=true`); runs in SkyRL's venv |
 
 ## Differences from `run_skyrl_sql.sh`
 
@@ -186,6 +189,10 @@ Training taught the tag format, not better SQL: answer accuracy is flat, and the
 ## Fourth launch (2026-12-14): conversation layout, no gain
 
 The same recipe with `generator.use_conversation_multi_turn=true`, trained again from the base model. Pod `lx9s3xt9k93c65`, 12:15–13:54 UTC (98 min, about $57). All 30 steps finished in about 79 minutes (about 2.6 minutes per step, the 7 Spider-dev evals included). The model kept querying the database (90.6% of Spider-dev answers at step 30, against 1.9% in the third launch), but BIRD dev answer accuracy stayed at 58.4% against the base model's 58.5%. Full numbers: [results.md](results.md#p2-fourth-launch-qwen3-4b-after-30-grpo-steps-in-the-conversation-layout).
+
+## Fifth launch (2026-12-14): BIRD train, no gain
+
+The fourth launch's recipe on BIRD train (`TRAIN_SET=bird`), trained from the base model for exactly 30 steps (`trainer.max_training_steps=30`, added to both training sets; on SkyRL-SQL-653 it changes nothing, since 6 epochs are 30 steps). Pod `cxoujzua7sk59a`, 14:17–16:01 UTC (104 min, $60.72). Runbook additions: copy `~/data/bird_train/train_filtered.parquet` from the Mac to `$BIRD_TRAIN_FILE` before `pod_setup.sh`, and run both scripts with `TRAIN_SET=bird`. SkyRL drops the 456 BIRD prompts over 6,000 tokens (8,318 left). BIRD dev answer accuracy was 58.0% against the base model's 58.5%; Spider dev stayed at 72–75%; 66–88% of each step's groups had all 5 samples tied, so GRPO learned from 8–22 prompts per step. Full numbers: [results.md](results.md#p2-fifth-launch-qwen3-4b-after-30-grpo-steps-on-bird-train).
 
 ## Turn layout (2026-12-14)
 
