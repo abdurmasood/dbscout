@@ -160,6 +160,27 @@ Spider dev (1,034 questions, share scoring 1.0): **20.8%** before training (mean
 
 At step 8, vLLM 0.23's `/inference/v1/generate` could not encode one response as JSON ("Out of range float values are not JSON compliant: nan", most likely a NaN token logprob) and returned HTTP 400. SkyRL treats any 4xx as fatal and the run stopped. Training itself was stable (grad norm ~0.33, entropy ~0.1). The pod was terminated with the step-5 checkpoint on it; the logs, rewards, tensorboard and eval dumps were kept. Fix, used from the third launch: `generator.sampling_params.logprobs=null`. This recipe uses the rollout logprobs only for a logged metric (there is no off-policy correction), so the responses would then carry no logprob floats.
 
+## Third launch (2026-12-14): finished 30 steps
+
+Pod `pvrcyswil26ny3` ran 08:06–09:20 UTC (about 74 minutes, about $41–43): about 3 minutes of setup, 63 minutes of training and 7 minutes of BIRD dev scoring. With `logprobs=null` there was no NaN and all 30 steps finished. The disk peaked at about 52%. Results are in `runs/qwen3-4b-small-run3-20261214/` in the main checkout (gitignored); the model export was not kept.
+
+Average training reward: −0.756 at step 1, +0.181 at step 6, then 0.27–0.53 to the end (+0.528 at step 30).
+
+| Spider dev, after step | 0 | 5 | 10 | 15 | 20 | 25 | 30 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Share scoring 1.0 | 18.2% | 66.7% | 73.5% | 72.3% | 74.8% | 74.5% | 74.6% |
+
+BIRD dev, all 1,534 questions (`dbscout eval --engine vllm`, 5 turns), against the untrained baseline:
+
+| | Answer correct | SkyRL correct | Format OK |
+|---|---:|---:|---:|
+| Overall | 56.6% (56.4%) | 56.1% (5.2%) | 95.6% (10.6%) |
+| Simple (925) | 63.8% (65.1%) | 63.5% (5.1%) | 97.3% (7.9%) |
+| Moderate (464) | 47.0% (44.6%) | 46.1% (5.0%) | 93.8% (13.4%) |
+| Challenging (145) | 41.4% (38.6%) | 40.7% (6.9%) | 90.3% (18.6%) |
+
+Training taught the tag format, not better SQL: answer accuracy is flat, and the SkyRL score rose because format failures went away. The model also stopped using the database: 0.07 tool calls per question, and 1,466 of 1,534 episodes are one turn. All 68 episodes that made a tool call fail format. SkyRL's `verify_format_and_extract` requires the text after every `</observation>` to start with `<think>`; 41 of the 68 have a `</think>` with no opening tag at that point. Since that rule scores any multi-turn answer −1, GRPO most likely learned to skip the tool. Not yet checked: whether the missing `<think>` comes from the model or from how the transcript is put together after a tool turn.
+
 ## Not checked without a GPU
 
 - That `uv sync --frozen --extra fsdp` succeeds on the image (lock consistency was checked locally; wheels for CUDA 12.8 were not installed).
