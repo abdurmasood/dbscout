@@ -28,7 +28,7 @@ pod_setup.sh ──► qwen3_4b_small.sh ──► dbscout eval (BIRD dev) ─�
 
 ## Differences from `run_skyrl_sql.sh`
 
-Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.0` (commit `f5bc3b7`). Checked by diffing the composed command against it.
+Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.0` (commit `f5bc3b7`). Checked by a dry run: the launch script run locally with stand-ins for SkyRL's Python, `nvidia-smi` and the data files, which prints the composed command instead of training. Its overrides were diffed against both upstream text-to-SQL scripts. Against `run_skyrl_sql_conversation_format.sh` (the same recipe with the two turn-layout settings below) the only differences are the rows of this table; against `run_skyrl_sql.sh` there are also those two settings. Last done 2026-12-14, after the turn-layout fix.
 
 | Setting | Recipe | Here | Why |
 |---|---|---|---|
@@ -37,6 +37,8 @@ Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.
 | `trainer.policy_mini_batch_size` | 256 | 64 | Kept equal to the batch: one optimizer step per training step, as in the recipe |
 | `data.train_data` | `train.parquet` (653 questions) | `train_filtered.parquet` (359) | SkyRL #2451, option A below |
 | `trainer.epochs` | 30 (2 steps/epoch → 60 steps) | 6 (5 steps/epoch → 30 steps) | 359 // 64 = 5; the train loader drops the last partial batch |
+| `generator.use_conversation_multi_turn` | `false` | `true` | Each SQL result in its own user message, so every model turn starts a new assistant message and Qwen3-4B opens it with `<think>`. See "Turn layout" below |
+| `generator.append_eos_token_after_stop_str_in_multi_turn` | unset (default `true`) | `true` | Set explicitly, as upstream's `run_skyrl_sql_conversation_format.sh` does: closes a turn that ended on `</sql>` or `</solution>` with `<\|im_end\|>`, as the chat template expects |
 | `generator.sampling_params.logprobs` | unset (1) | `null` | vLLM 0.23 returned a NaN logprob it could not encode, which stopped the second launch. With the `regular` loss and no off-policy correction, SkyRL v0.3.0 reads rollout logprobs only for a logged metric (checked in `ppo_utils.py`: `REGULAR` is in `LOSSES_WITH_OLD_LOGPROBS`; `off_policy_correction_enabled` is false with the defaults) |
 | `trainer.max_ckpts_to_keep` | unset (keep all) | 1 | Disk cap; resuming needs only the latest |
 | `trainer.export_path` | unset (`~/exports/`) | `$RUN_DIR/exports` | Keep all outputs in one folder |
@@ -45,9 +47,9 @@ Upstream file: `examples/train/text_to_sql/run_skyrl_sql.sh` at tag `skyrl-v0.3.
 | Data, database and checkpoint paths | `$HOME/...` | under `$WORK` | Pod layout |
 | How it starts | `uv run --isolated --extra fsdp -m ...` | `$SKYRL_VENV/bin/python -m ...`, with Ray's uv hook off | `pod_setup.sh` builds that venv once from SkyRL's `uv.lock` (`uv sync --frozen --extra fsdp`) and every Ray worker shares it. Under `uv run`, Ray has each worker build its own copy; see the first launch below |
 
-Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated, n = 5, 6 turns, prompt 6,000 / input 29,000 / 3,000 tokens per turn, lr 1e-6, no KL, temperature 0.6, top-p 0.95, `use_conversation_multi_turn=false`, eval on Spider dev before training and every 5 steps.
+Everything else is the recipe's: GRPO, 8 GPUs, 2 vLLM engines × TP 4 colocated, n = 5, 6 turns, prompt 6,000 / input 29,000 / 3,000 tokens per turn, lr 1e-6, no KL, temperature 0.6, top-p 0.95, eval on Spider dev before training and every 5 steps.
 
-**Matches the baseline harness, unchanged:** Qwen3 thinking stays on (SkyRL passes no `chat_template_kwargs`, so the template's default `enable_thinking=true` applies, as in `dbscout eval`); top-k stays off (SkyRL sends `top_k=-1`; the baseline sends 0); same system prompt, tags and reward function (skyrl-gym 0.4.0 on both sides).
+**Matches the baseline harness, unchanged:** Qwen3 thinking stays on (SkyRL passes no `chat_template_kwargs`, so the template's default `enable_thinking=true` applies, as in `dbscout eval`); top-k stays off (SkyRL sends `top_k=-1`; the baseline sends 0); same system prompt, tags and reward function (skyrl-gym 0.4.0 on both sides); same turn layout (`dbscout eval` defaults to `--turn-layout conversation`, which builds the prompt text the way SkyRL builds its token ids in this mode).
 
 **One harness difference to know about:** the recipe trains with 6 turns, the baseline was scored with 5. The scoring plan below scores with 5 to compare against the baseline.
 
@@ -179,7 +181,33 @@ BIRD dev, all 1,534 questions (`dbscout eval --engine vllm`, 5 turns), against t
 | Moderate (464) | 47.0% (44.6%) | 46.1% (5.0%) | 93.8% (13.4%) |
 | Challenging (145) | 41.4% (38.6%) | 40.7% (6.9%) | 90.3% (18.6%) |
 
-Training taught the tag format, not better SQL: answer accuracy is flat, and the SkyRL score rose because format failures went away. The model also stopped using the database: 0.07 tool calls per question, and 1,466 of 1,534 episodes are one turn. All 68 episodes that made a tool call fail format. SkyRL's `verify_format_and_extract` requires the text after every `</observation>` to start with `<think>`; 41 of the 68 have a `</think>` with no opening tag at that point. Since that rule scores any multi-turn answer −1, GRPO most likely learned to skip the tool. Not yet checked: whether the missing `<think>` comes from the model or from how the transcript is put together after a tool turn.
+Training taught the tag format, not better SQL: answer accuracy is flat, and the SkyRL score rose because format failures went away. The model also stopped using the database: 0.07 tool calls per question, and 1,466 of 1,534 episodes are one turn. All 68 episodes that made a tool call fail format. SkyRL's `verify_format_and_extract` requires the text after every `</observation>` to start with `<think>`; 41 of the 68 have a `</think>` with no opening tag at that point. Since that rule scores any multi-turn answer −1, GRPO most likely learned to skip the tool. The cause was the turn layout, not the model's SQL: see "Turn layout" below.
+
+## Turn layout (2026-12-14)
+
+With `use_conversation_multi_turn=false`, every model turn and SQL result is appended to one assistant message. Qwen3-4B writes `<think>` only as the first token of an assistant message; after `</observation>` inside one, it writes `</think>` instead, so SkyRL's format check (`skyrl_gym/envs/sql/utils.py`, lines 38–41) fails every answer that ran a query. The base model's BIRD dev baseline and both training runs used that layout. With each observation in its own user message, the probability of `<think>` as the next token was 1.000 in 6 of 6 MLX tests.
+
+```
+false (before)   <|im_start|>assistant  <think>…</think><sql>…</sql>  <observation>…</observation>  </think>…   ✗
+true  (now)      <|im_start|>assistant  <think>…</think><sql>…</sql><|im_end|>
+                 <|im_start|>user       <observation>…</observation><|im_end|>
+                 <|im_start|>assistant  <think>…                                                         ✓
+```
+
+What `use_conversation_multi_turn=true` changes in SkyRL v0.3.0 (read in `skyrl/train/generators/skyrl_gym_generator.py` and `config.py` at `f5bc3b7`):
+
+| | Single message (`false`) | Conversation (`true`) |
+|---|---|---|
+| A turn that ends on a stop string | continues in the same message | `<\|im_end\|>` appended (`append_eos_token_after_stop_str_in_multi_turn`, default `true`); loss mask 0 on it, since the model did not generate it |
+| A turn cut off at 3,000 tokens | continues | no `<\|im_end\|>`: the user turn follows directly |
+| Observation tokens | the observation text, encoded bare | the chat template's rendering of one user message plus the next `<\|im_start\|>assistant\n`, cut from a fixed base conversation ("fixed-base approach"); loss mask 0 |
+| Earlier turns' `<think>` text | kept | kept: tokens are appended, never re-rendered, so Qwen3's template does not strip earlier reasoning (that happens only with a custom chat template, unset here) |
+| Reward | SkyRL's `SQLEnv` joins every turn and observation into one string and scores it | unchanged |
+| Requirements | | `batched=false` and the vLLM backend, both already set |
+
+Not changed: the system prompt. Upstream's conversation script suggests rewording the prompt to say results come back as user messages; the training data's prompt is kept so training, the baseline and the data agree. Each turn adds about 10 template tokens, far inside `max_input_length` 29,000.
+
+`dbscout eval` matches this by default (`--turn-layout conversation`, recorded as `turn_layout` in each run's `manifest.json`): it renders the observation turn with the model's own chat template against SkyRL's base conversation, and closes a turn with the template's end-of-turn token unless the turn hit the token limit. A test checks that the resulting prompt tokenizes to exactly SkyRL's token ids for the real Qwen3-4B tokenizer. `--turn-layout single-message` reproduces the earlier baselines.
 
 ## Not checked without a GPU
 
