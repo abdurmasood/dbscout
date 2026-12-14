@@ -60,6 +60,12 @@ DISK_LIMIT_PERCENT=90
 # "regular" PPO loss and no off-policy correction, SkyRL v0.3.0 reads rollout logprobs
 # only for a logged metric (rollout vs. trainer logprob gap); the loss uses the trainer's
 # own forward-pass logprobs.
+# generator.use_conversation_multi_turn=true below: each SQL result goes in its own user
+# message, and each model turn is closed with <|im_end|>, as in upstream's
+# run_skyrl_sql_conversation_format.sh. With false, every turn shares one assistant
+# message. Qwen3-4B writes <think> only at the start of an assistant message, so after a
+# SQL result it skipped <think>, and SkyRL's format check scored every answer that ran
+# a query -1 (third launch, 2026-12-14).
 
 {
     echo "started: $(date -u +%FT%TZ)"
@@ -147,7 +153,8 @@ cd "$SKYRL_DIR"
   generator.inference_engine.weight_sync_backend=nccl \
   generator.batched=false \
   environment.env_class=text2sql \
-  generator.use_conversation_multi_turn=false \
+  generator.use_conversation_multi_turn=true `# recipe: false` \
+  generator.append_eos_token_after_stop_str_in_multi_turn=true `# recipe: unset (default true)` \
   generator.n_samples_per_prompt=5 \
   generator.inference_engine.gpu_memory_utilization=0.7 \
   generator.max_turns=6 \
