@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Small GRPO run of Qwen3-4B on SkyRL-SQL-653, on one 8xH100 pod.
+#
+# A copy of SkyRL's examples/train/text_to_sql/run_skyrl_sql.sh at skyrl-v0.3.0
+# (commit f5bc3b7). Every line that differs from it is marked "recipe:" with the
+# original value; docs/qwen3-small-run.md says why. Run scripts/train/pod_setup.sh
+# first. Extra Hydra-style overrides can be appended as arguments.
+#
+#   scripts/train/qwen3_4b_small.sh
+#
+# Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
+# per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
+# most 2 resumable checkpoints), exports/ (Hugging Face weights) and manifest.txt.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/train/env.sh
+source "$REPO_ROOT/scripts/train/env.sh"
+
+DATA_DIR="$DBSCOUT_DATA"
+DB_PATH="$DBSCOUT_DATA/db_files/data"
+CKPT_PATH="$RUN_DIR/ckpts"              # recipe: $HOME/ckpts/skyrl_sql_7B_ckpt
+EXPORT_PATH="$RUN_DIR/exports"          # recipe: SkyRL's default, ~/exports/
+MODEL_PATH="$QWEN3_SNAPSHOT"            # recipe: Qwen/Qwen2.5-Coder-7B-Instruct
+
+NUM_GPUS=8
+NUM_INFERENCE_ENGINES=2
+TP_SIZE=4
+MAX_INPUT_LENGTH=29000
+MAX_GENERATE_LENGTH=3000
+TRAIN_BATCH_SIZE=64                     # recipe: 256
+# 653 questions // 64 = 10 steps per epoch (the train loader drops the last partial
+# batch), so 3 epochs = 30 steps.
+EPOCHS=3                                # recipe: 30 (653 // 256 = 2 steps x 30 = 60 steps)
+# wandb needs an account key on the pod; tensorboard writes local files instead.
+LOGGER="${LOGGER:-tensorboard}"         # recipe: wandb
+
+for path in "$MODEL_PATH/config.json" "$DATA_DIR/train.parquet" "$DB_PATH/SynSQL-2.5M/databases"; do
+    [[ -e "$path" ]] || { echo "Missing $path; run scripts/train/pod_setup.sh first" >&2; exit 1; }
+done
+
+mkdir -p "$RUN_DIR"
+LOG="$RUN_DIR/train-$(date -u +%Y%m%dT%H%M%SZ).log"
+export TENSORBOARD_DIR="$RUN_DIR/tensorboard"
+# Lets Ray workers start in the same uv environment as the driver (SkyRL install docs).
+export RAY_RUNTIME_ENV_HOOK=ray._private.runtime_env.uv_runtime_env_hook.hook
+export UV_PYTHON="$SKYRL_PYTHON"
+
+{
+    echo "started: $(date -u +%FT%TZ)"
+    echo "log: $LOG"
+    echo "dbscout commit: $(git -C "$REPO_ROOT" rev-parse HEAD)$(git -C "$REPO_ROOT" diff --quiet || echo ' (dirty)')"
+    echo "SkyRL commit: $(git -C "$SKYRL_DIR" rev-parse HEAD)"
+    echo "model: $MODEL_PATH"
+    (cd "$DATA_DIR" && sha256sum train.parquet validation.parquet)
+    nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
+    echo "extra overrides: $*"
+} > "$RUN_DIR/manifest.txt"
+
+refresh_rewards() {
+    python3 "$REPO_ROOT/scripts/train/reward_log.py" "$LOG" > "$RUN_DIR/rewards.tsv.tmp" \
+        && mv "$RUN_DIR/rewards.tsv.tmp" "$RUN_DIR/rewards.tsv"
+}
+# Detached from stdout so a sleeping refresher never holds the caller's pipe open.
+(while sleep 120; do refresh_rewards || true; done) > /dev/null 2>&1 &
+refresher=$!
+trap 'kill "$refresher" 2> /dev/null || true; refresh_rewards || true' EXIT
+
+cd "$SKYRL_DIR"
+# --frozen: install exactly SkyRL's uv.lock, never re-resolve on the pod. recipe: no --frozen
+uv run --isolated --frozen --extra fsdp -m skyrl.train.entrypoints.main_base \
+  trainer.algorithm.advantage_estimator="grpo" \
+  data.train_data="['$DATA_DIR/train.parquet']" \
+  data.val_data="['$DATA_DIR/validation.parquet']" \
+  trainer.policy.model.path="$MODEL_PATH" \
+  trainer.epochs=$EPOCHS \
+  trainer.placement.colocate_all=true \
+  trainer.strategy=fsdp \
+  trainer.policy.fsdp_config.cpu_offload=false \
+  trainer.ref.fsdp_config.cpu_offload=true \
+  trainer.policy.optimizer_config.max_grad_norm=0.5 \
+  trainer.policy.sequence_parallel_size=1 \
+  trainer.placement.policy_num_gpus_per_node=$NUM_GPUS \
+  trainer.placement.ref_num_gpus_per_node=$NUM_GPUS \
+  generator.inference_engine.num_engines=$NUM_INFERENCE_ENGINES \
+  generator.inference_engine.tensor_parallel_size=$TP_SIZE \
+  trainer.train_batch_size=$TRAIN_BATCH_SIZE \
+  trainer.micro_forward_batch_size_per_gpu=8 \
+  trainer.micro_train_batch_size_per_gpu=1 \
+  trainer.max_prompt_length=6000 \
+  generator.max_input_length=$MAX_INPUT_LENGTH \
+  generator.sampling_params.max_generate_length=$MAX_GENERATE_LENGTH \
+  trainer.policy.optimizer_config.lr=1.0e-6 \
+  trainer.policy_mini_batch_size=$TRAIN_BATCH_SIZE `# recipe: 256` \
+  trainer.algorithm.use_kl_loss=false \
+  trainer.ckpt_interval=60 \
+  trainer.hf_save_interval=30 \
+  trainer.max_ckpts_to_keep=2 `# recipe: unset (-1, keep all)` \
+  trainer.export_path="$EXPORT_PATH" `# recipe: unset` \
+  trainer.dump_data_batch=true \
+  generator.inference_engine.backend=vllm \
+  generator.inference_engine.run_engines_locally=true \
+  generator.inference_engine.weight_sync_backend=nccl \
+  generator.batched=false \
+  environment.env_class=text2sql \
+  generator.use_conversation_multi_turn=false \
+  generator.n_samples_per_prompt=5 \
+  generator.inference_engine.gpu_memory_utilization=0.7 \
+  generator.max_turns=6 \
+  generator.sampling_params.temperature=0.6 \
+  generator.sampling_params.top_p=0.95 \
+  generator.sampling_params.stop='["</sql>", "</solution>"]' \
+  generator.eval_sampling_params.stop='["</sql>", "</solution>"]' \
+  generator.eval_sampling_params.max_generate_length=$MAX_GENERATE_LENGTH \
+  environment.skyrl_gym.text2sql.db_path="$DB_PATH" \
+  trainer.logger="$LOGGER" \
+  trainer.project_name="dbscout" `# recipe: skyrlsql` \
+  trainer.run_name="qwen3_4b_small" `# recipe: skyrlsql_repro` \
+  trainer.resume_mode=latest \
+  trainer.ckpt_path="$CKPT_PATH" \
+  trainer.eval_batch_size=1024 \
+  trainer.eval_before_train=true \
+  trainer.eval_interval=5 \
+  "$@" 2>&1 | tee "$LOG"
