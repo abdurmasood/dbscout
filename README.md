@@ -35,6 +35,8 @@ uv run dbscout eval --engine vllm --concurrency 32 --run-dir runs/qwen3-4b-bird-
 
 `dbscout eval` checks that the server serves the same Qwen3-4B snapshot, and records the vLLM version and GPU in the run's `manifest.json`. Sampling matches the Mac run: temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn.
 
+**Turn layout.** By default each SQL result goes back to the model as its own user message, built with the model's chat template, as SkyRL trains with `generator.use_conversation_multi_turn=true`. `--turn-layout single-message` appends everything to one assistant message instead, the layout of the first baselines; each run's `manifest.json` records which one it used.
+
 **Where files go.** Set `DBSCOUT_DATA` to move the data folder, and `HF_HOME` to move the model.
 
 ```

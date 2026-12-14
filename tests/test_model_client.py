@@ -13,6 +13,7 @@ from dbscout.model_client import (
     ModelEndpointError,
     SamplingParams,
     collect_until_stop,
+    mark_model_end,
 )
 
 
@@ -189,3 +190,19 @@ def test_collect_reports_length_when_no_stop_string_appears() -> None:
     assert completion == Completion(
         text="<think>still thinking", finish_reason="length"
     )
+
+
+def test_reports_stop_when_the_model_ended_its_own_turn() -> None:
+    collected = Completion(text="<think>done</think>", finish_reason="length")
+
+    completion = mark_model_end(collected, stream_finish_reason="stop")
+
+    assert completion == Completion(text="<think>done</think>", finish_reason="stop")
+
+
+def test_keeps_length_when_the_token_limit_ended_the_turn() -> None:
+    collected = Completion(text="<think>still", finish_reason="length")
+
+    completion = mark_model_end(collected, stream_finish_reason="length")
+
+    assert completion.finish_reason == "length"

@@ -4,29 +4,32 @@ from pathlib import Path
 
 import pytest
 
-from dbscout.data.example import DataSource, Example, Message
+from dbscout.data.example import DataSource, Example
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
+from dbscout.eval.turns import TurnFormatter, TurnLayout
 from dbscout.model_client import Completion, ModelEndpointError, SamplingParams
-from tests.conftest import TINY_DB_ID
+from tests.conftest import TINY_DB_ID, ChatMLTokenizer
 
 COUNT_ORDERS = "SELECT COUNT(*) FROM orders"
 
 
 class ScriptedModel:
-    """Returns set replies in order and records every prompt it was sent."""
+    """Returns set replies in order and records every prompt it was sent.
 
-    def __init__(self, replies: list[str]) -> None:
+    A reply is text (ended by a stop string or the model) or a Completion.
+    """
+
+    def __init__(self, replies: list[str | Completion]) -> None:
         self._replies = iter(replies)
         self.prompts: list[str] = []
 
     def complete(self, prompt: str, params: SamplingParams) -> Completion:
         self.prompts.append(prompt)
-        return Completion(text=next(self._replies), finish_reason="stop")
-
-
-def render_prompt(messages: list[Message]) -> str:
-    return "".join(f"[{m['role']}]{m['content']}" for m in messages) + "[assistant]"
+        reply = next(self._replies)
+        if isinstance(reply, Completion):
+            return reply
+        return Completion(text=reply, finish_reason="stop")
 
 
 EXAMPLE = Example(
@@ -39,11 +42,19 @@ EXAMPLE = Example(
 )
 
 
+FIRST_PROMPT = "<|im_start|>user\nHow many orders?<|im_end|>\n<|im_start|>assistant\n"
+
+
 def make_runner(
-    model: ScriptedModel, db_root: Path, max_turns: int = 5
+    model: ScriptedModel,
+    db_root: Path,
+    max_turns: int = 5,
+    layout: TurnLayout = TurnLayout.CONVERSATION,
 ) -> EpisodeRunner:
     return EpisodeRunner(
-        model, render_prompt, RunConfig(db_root=db_root, max_turns=max_turns)
+        model,
+        TurnFormatter(ChatMLTokenizer(), layout),
+        RunConfig(db_root=db_root, max_turns=max_turns),
     )
 
 
@@ -65,7 +76,30 @@ def test_runs_until_solution_and_records_the_result(spider_db_root: Path) -> Non
     assert record.final_sql == COUNT_ORDERS
 
 
-def test_next_prompt_continues_with_action_and_observation(
+def test_single_message_layout_continues_the_reply_after_the_observation(
+    spider_db_root: Path,
+) -> None:
+    model = ScriptedModel(
+        [
+            f"<think>a</think><sql>{COUNT_ORDERS}",
+            f"<think>b</think><solution>{COUNT_ORDERS}",
+        ]
+    )
+    runner = make_runner(model, spider_db_root, layout=TurnLayout.SINGLE_MESSAGE)
+
+    record = runner.run(EXAMPLE)
+
+    first_action = f"<think>a</think><sql>{COUNT_ORDERS}</sql>"
+    assert model.prompts[0] == FIRST_PROMPT
+    assert model.prompts[1].startswith(
+        FIRST_PROMPT + first_action + "\n\n<observation>"
+    )
+    assert model.prompts[1].count("<|im_start|>assistant") == 1
+    assert record.transcript.startswith(first_action)
+    assert record.transcript.endswith(f"<solution>{COUNT_ORDERS}</solution>")
+
+
+def test_conversation_layout_sends_the_observation_as_a_user_turn(
     spider_db_root: Path,
 ) -> None:
     model = ScriptedModel(
@@ -77,14 +111,29 @@ def test_next_prompt_continues_with_action_and_observation(
 
     record = make_runner(model, spider_db_root).run(EXAMPLE)
 
-    first_prompt = "[user]How many orders?[assistant]"
     first_action = f"<think>a</think><sql>{COUNT_ORDERS}</sql>"
-    assert model.prompts[0] == first_prompt
     assert model.prompts[1].startswith(
-        first_prompt + first_action + "\n\n<observation>"
+        FIRST_PROMPT + first_action + "<|im_end|>\n<|im_start|>user\n\n\n<observation>"
     )
-    assert record.transcript.startswith(first_action)
-    assert record.transcript.endswith(f"<solution>{COUNT_ORDERS}</solution>")
+    assert model.prompts[1].endswith("<|im_end|>\n<|im_start|>assistant\n")
+    assert record.transcript.startswith(first_action + "\n\n<observation>")
+    assert "<|im_" not in record.transcript
+    assert record.reward == 1.0
+
+
+def test_conversation_layout_leaves_a_turn_cut_at_the_token_limit_open(
+    spider_db_root: Path,
+) -> None:
+    model = ScriptedModel(
+        [
+            Completion(text="<think>long", finish_reason="length"),
+            f"<think>b</think><solution>{COUNT_ORDERS}",
+        ]
+    )
+
+    make_runner(model, spider_db_root).run(EXAMPLE)
+
+    assert model.prompts[1].startswith(FIRST_PROMPT + "<think>long\n<|im_start|>user\n")
 
 
 def test_does_not_double_close_when_server_keeps_the_stop_string(
