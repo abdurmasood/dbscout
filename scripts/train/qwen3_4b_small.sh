@@ -55,6 +55,11 @@ export TENSORBOARD_DIR="$RUN_DIR/tensorboard"
 unset RAY_RUNTIME_ENV_HOOK
 export RAY_ENABLE_UV_RUN_RUNTIME_ENV=0
 DISK_LIMIT_PERCENT=90
+# generator.sampling_params.logprobs=null below: on 2026-12-14 vLLM 0.23 returned a NaN
+# token logprob that it could not encode as JSON, and SkyRL stopped at step 8. With the
+# "regular" PPO loss and no off-policy correction, SkyRL v0.3.0 reads rollout logprobs
+# only for a logged metric (rollout vs. trainer logprob gap); the loss uses the trainer's
+# own forward-pass logprobs.
 
 {
     echo "started: $(date -u +%FT%TZ)"
@@ -148,6 +153,7 @@ cd "$SKYRL_DIR"
   generator.max_turns=6 \
   generator.sampling_params.temperature=0.6 \
   generator.sampling_params.top_p=0.95 \
+  generator.sampling_params.logprobs=null `# recipe: unset (1)` \
   generator.sampling_params.stop='["</sql>", "</solution>"]' \
   generator.eval_sampling_params.stop='["</sql>", "</solution>"]' \
   generator.eval_sampling_params.max_generate_length=$MAX_GENERATE_LENGTH \
