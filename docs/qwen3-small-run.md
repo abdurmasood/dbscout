@@ -17,6 +17,7 @@ pod_setup.sh ──► qwen3_4b_small.sh ──► dbscout eval (BIRD dev) ─�
 | `scripts/train/qwen3_4b_small.sh` | The launch script: SkyRL's `run_skyrl_sql.sh` with the changes below, each marked `recipe:` inline |
 | `scripts/train/pod_setup.sh` | Rerunnable pod setup: libnuma, uv, dbscout's pinned data and model, the training databases, SkyRL at `skyrl-v0.3.0` (commit checked), then checks that every training and validation row finds its database |
 | `scripts/train/self_delete.sh` | Detached timer that deletes the pod at a deadline with the pod-scoped `RUNPOD_API_KEY` RunPod injects; the deadline can be extended |
+| `scripts/train/score_bird_dev.sh` | Serves an export with vLLM on all GPUs and runs `dbscout eval --engine vllm` on BIRD dev with the baseline's settings |
 | `scripts/train/reward_log.py` | Turns the training log into `rewards.tsv`: average reward per step (the launch script refreshes it every 2 minutes) |
 | `scripts/train/env.sh` | Paths and pins shared by the scripts |
 | `src/dbscout/setup/train_dbs.py` | New setup step `python -m dbscout.setup train-dbs`: unzips only the SynSQL-2.5M and Spider database folders (1.8 GB) from `data.zip` and makes them read-only |
@@ -98,7 +99,7 @@ Check the time per step after step 3 (`timing/` in the log, or the gaps between 
 3. Start the timer first: `nohup setsid scripts/train/self_delete.sh 7 > /root/self_delete.log 2>&1 < /dev/null &`. `pod_setup.sh` refuses to run without it.
 4. `scripts/train/pod_setup.sh 2>&1 | tee /root/pod_setup.log` (also builds `train_filtered.parquet`)
 5. `nohup scripts/train/qwen3_4b_small.sh > /root/train.out 2>&1 &`, then watch `$RUN_DIR/rewards.tsv`.
-6. Score BIRD dev (below).
+6. Score BIRD dev: `scripts/train/score_bird_dev.sh 2>&1 | tee /root/score.log` (below).
 7. Copy back `rewards.tsv`, `manifest.txt`, `tensorboard/`, the last `train-*.log` and the eval run folder. Weights stay on the pod unless a way to move 8–16 GB is set up.
 8. Delete the pod and confirm `runpod.get_pods()` is empty. The timer is only the backstop.
 
@@ -107,12 +108,9 @@ Check the time per step after step 3 (`timing/` in the log, or the gaps between 
 Score the final export (`$RUN_DIR/exports/global_step_30/policy`, which includes the tokenizer) on the same pod, before deleting it: the GPUs are already paid for, and the weights need no transfer.
 
 - **Harness:** `dbscout eval` exactly as in the baseline: SkyRL's text2sql env, skyrl-gym 0.4.0, 5 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn, vLLM 0.35.0, `PYTHONHASHSEED=0`. Optionally a second pass with `--max-turns 6`, the training horizon (~10 more minutes).
-- **Engine:** `vllm serve <export> --served-model-name dbscout/qwen3-4b-grpo-small --data-parallel-size 8`, no reasoning parser (so `<think>` text stays in the completion), and `dbscout eval --engine vllm --concurrency 128`. Keep concurrency moderate: SkyRL's SQL limits (5 s per call, 30 s grading) are wall-clock, and the baseline at 32 in flight saw 5 timeouts.
+- **Engine:** `scripts/train/score_bird_dev.sh`: `vllm serve <export> --data-parallel-size 8` (vLLM 0.35 from dbscout's `vllm` extra; the served name is the folder path), no reasoning parser (so `<think>` text stays in the completion), then `dbscout eval --engine vllm --model <export> --concurrency 64`. Concurrency stays moderate: SkyRL's SQL limits (5 s per call, 30 s grading) are wall-clock, and the baseline at 32 in flight saw 5 timeouts.
 - **Main bar: answer correct vs the baseline's 56.4%.** Report SkyRL score (baseline 5.2%) and format OK (10.6%) beside it, plus average tool calls, invalid-SQL rate and the per-difficulty table. One standard error at 1,534 questions is about 1.3 points, so call a gain real only above about 59%. Best possible SkyRL score is 99.87%.
-- **Needs two code changes first** (neither is on this branch):
-  1. `feat/runpod-vllm-baseline` (the vLLM engine and `--concurrency`) merged.
-  2. `dbscout eval --model` accepting a local folder. Today it resolves `--model` as a Hugging Face repo id with `snapshot_download(local_files_only=True)` and checks that the server's model root has the snapshot's commit as its name, so an export folder fails both. About 15 lines plus tests: use the folder when `--model` is a directory, record the SHA-256 of its weight files in the manifest, and compare the server's root to the folder. Fallback with no code change: lay the export out as a Hugging Face cache entry (`models--dbscout--qwen3-4b-grpo-small/snapshots/<name>/` plus `refs/main`).
-  Both can be done while the model trains (~3.5 h) and copied to the pod before scoring.
+- **Local model folders:** `dbscout eval --model` takes a folder as well as a Hugging Face repo id. For a folder it checks that the server's model root is that same path (a cache snapshot is still matched by its commit) and records the SHA-256 of each weight file in the manifest as `model_sha256`, in place of `model_revision`.
 
 ## SkyRL issue #2451: empty correct answers
 
