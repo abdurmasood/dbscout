@@ -54,7 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dbscout")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("eval", help="Run the agent on BIRD dev.")
-    run.add_argument("--model", default=DEFAULT_MODEL, help="Hugging Face repo id.")
+    run.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="Hugging Face repo id, or a local model folder (e.g. a training export).",
+    )
     run.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
     run.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     run.add_argument("--max-turns", type=int, default=5)
@@ -174,7 +178,13 @@ def vllm_engine_info(
     if model not in served:
         raise ServedModelError(f"server serves {sorted(served)}, not {model}")
     root = Path(served[model]["root"])
-    if root.name != model_path.name:
+    # A cache snapshot is named by its commit; any other folder must be the same path.
+    same = (
+        root.name == model_path.name
+        if is_hub_snapshot(model_path)
+        else root.resolve() == model_path.resolve()
+    )
+    if not same:
         raise ServedModelError(f"server serves {root}, not snapshot {model_path}")
     return {
         "name": Engine.VLLM.value,
@@ -219,13 +229,28 @@ def _build_runner(
 def model_snapshot(model: str) -> Path:
     """Returns the local snapshot folder of model, so the recorded revision is what runs.
 
-    The pinned model resolves to its pinned commit: `just model` downloads by commit,
-    which leaves no "main" ref in the cache to resolve. Other models resolve "main".
+    A model that is a local folder is used as it is. The pinned model resolves to its
+    pinned commit: `just model` downloads by commit, which leaves no "main" ref in the
+    cache to resolve. Other models resolve "main".
     """
+    if Path(model).is_dir():
+        return Path(model).resolve()
     from huggingface_hub import snapshot_download
 
     revision = QWEN3_4B.revision if model == QWEN3_4B.repo_id else None
     return Path(snapshot_download(model, revision=revision, local_files_only=True))
+
+
+def is_hub_snapshot(model_path: Path) -> bool:
+    """Whether model_path is a Hugging Face cache snapshot, named by its commit."""
+    return model_path.parent.name == "snapshots"
+
+
+def weight_hashes(model_path: Path) -> dict[str, str]:
+    """SHA-256 of each weight file, which identifies a folder that has no commit."""
+    return {
+        path.name: sha256_of(path) for path in sorted(model_path.glob("*.safetensors"))
+    }
 
 
 def _run_config(
@@ -235,7 +260,10 @@ def _run_config(
         "git_commit": _git("rev-parse", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
         "model": args.model,
-        "model_revision": model_path.name,
+        "model_revision": model_path.name if is_hub_snapshot(model_path) else None,
+        "model_sha256": None
+        if is_hub_snapshot(model_path)
+        else weight_hashes(model_path),
         "data_sha256": {path.name: sha256_of(path) for path in data_files},
         "system_prompt_sha256": sha256_of(_SYSTEM_PROMPT),
         "versions": {

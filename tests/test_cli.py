@@ -8,11 +8,13 @@ from dbscout.cli import (
     ServedModelError,
     build_parser,
     check_args,
+    is_hub_snapshot,
     main,
     model_snapshot,
     needs_hash_seed,
     sha256_of,
     vllm_engine_info,
+    weight_hashes,
 )
 from dbscout.eval.metrics import format_summary, summarize
 
@@ -175,3 +177,50 @@ def test_model_snapshot_resolves_the_pinned_model_by_its_commit(
     )
     model_snapshot("someone/other-model")
     assert calls[1] == ("someone/other-model", None)
+
+
+def test_model_snapshot_uses_a_local_folder_as_it_is(tmp_path: Path) -> None:
+    export = tmp_path / "global_step_30" / "policy"
+    export.mkdir(parents=True)
+
+    assert model_snapshot(str(export)) == export.resolve()
+
+
+def test_is_hub_snapshot_tells_cache_snapshots_from_other_folders() -> None:
+    assert is_hub_snapshot(SNAPSHOT)
+    assert not is_hub_snapshot(Path("/runs/exports/global_step_30/policy"))
+
+
+def test_vllm_engine_info_accepts_a_local_folder_served_by_its_path() -> None:
+    export = Path("/runs/exports/global_step_30/policy")
+    server = FakeServer([{"id": str(export), "root": str(export)}])
+
+    info = vllm_engine_info(server, str(export), export, [])
+
+    assert info["name"] == "vllm"
+
+
+def test_vllm_engine_info_rejects_another_folder_with_the_same_name() -> None:
+    export = Path("/runs/exports/global_step_30/policy")
+    earlier = Path("/runs/exports/global_step_25/policy")
+    server = FakeServer([{"id": str(export), "root": str(earlier)}])
+
+    with pytest.raises(ServedModelError, match="not snapshot"):
+        vllm_engine_info(server, str(export), export, [])
+
+
+def test_weight_hashes_cover_each_safetensors_file(tmp_path: Path) -> None:
+    (tmp_path / "model-00001-of-00002.safetensors").write_bytes(b"a")
+    (tmp_path / "model-00002-of-00002.safetensors").write_bytes(b"b")
+    (tmp_path / "config.json").write_text("{}")
+
+    hashes = weight_hashes(tmp_path)
+
+    assert hashes == {
+        "model-00001-of-00002.safetensors": sha256_of(
+            tmp_path / "model-00001-of-00002.safetensors"
+        ),
+        "model-00002-of-00002.safetensors": sha256_of(
+            tmp_path / "model-00002-of-00002.safetensors"
+        ),
+    }
