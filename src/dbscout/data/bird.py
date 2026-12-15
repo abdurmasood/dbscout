@@ -7,11 +7,18 @@ from typing import Any
 
 from dbscout.data.errors import DatasetFormatError
 from dbscout.data.example import DataSource, Example
-from dbscout.data.prompt import build_skyrl_prompt, extract_omnisql_schema
+from dbscout.data.prompt import (
+    PromptVariant,
+    build_skyrl_prompt,
+    extract_omnisql_schema,
+)
 
 
 def load_bird_dev(
-    bird_json: Path, omnisql_json: Path, limit: int | None = None
+    bird_json: Path,
+    omnisql_json: Path,
+    limit: int | None = None,
+    prompt_variant: PromptVariant = PromptVariant.SKYRL,
 ) -> list[Example]:
     """Loads BIRD dev questions, taking each database's schema text from OmniSQL.
 
@@ -23,6 +30,7 @@ def load_bird_dev(
         bird_json: BIRD's dev.json.
         omnisql_json: OmniSQL's dev_bird.json.
         limit: Load only the first N questions.
+        prompt_variant: The system prompt; the default is the one training uses.
 
     Returns:
         One Example per question, in file order.
@@ -39,10 +47,15 @@ def load_bird_dev(
         )
 
     pairs = islice(zip(bird_rows, omnisql_rows), limit)
-    return [_to_example(bird_row, omnisql_row) for bird_row, omnisql_row in pairs]
+    return [
+        _to_example(bird_row, omnisql_row, prompt_variant)
+        for bird_row, omnisql_row in pairs
+    ]
 
 
-def _to_example(bird_row: dict[str, Any], omnisql_row: dict[str, Any]) -> Example:
+def _to_example(
+    bird_row: dict[str, Any], omnisql_row: dict[str, Any], variant: PromptVariant
+) -> Example:
     try:
         question_id = bird_row["question_id"]
         gold_sql = bird_row["SQL"]
@@ -61,6 +74,7 @@ def _to_example(bird_row: dict[str, Any], omnisql_row: dict[str, Any]) -> Exampl
                 extract_omnisql_schema(omnisql_row["input_seq"]),
                 evidence,
                 bird_row["question"],
+                variant,
             ),
             evidence=evidence or None,
             difficulty=bird_row["difficulty"],

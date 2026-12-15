@@ -3,9 +3,20 @@ from pathlib import Path
 import pytest
 
 from dbscout.data.errors import DatasetFormatError
-from dbscout.data.prompt import build_skyrl_prompt, extract_omnisql_schema
+from dbscout.data.prompt import (
+    PromptVariant,
+    build_skyrl_prompt,
+    extract_omnisql_schema,
+    system_prompt,
+    system_prompt_sha256,
+)
 
 SKYRL_DATA_DIR = Path.home() / "data" / "sql"
+SKYRL_PROMPT_SHA256 = "ccf3eb3a1a2f665c0abb08796216e05d0c615e758daf5c6b49f6fac938b37376"
+CHECK_LINE = (
+    "- Before you give the final <solution>, run your final SQL once in a <sql> block "
+    "and check that its result makes sense.\n"
+)
 
 
 def test_user_message_puts_schema_knowledge_and_question_in_skyrl_slots() -> None:
@@ -65,3 +76,46 @@ def test_extracts_schema_between_omnisql_markers() -> None:
 def test_raises_when_omnisql_schema_markers_are_missing() -> None:
     with pytest.raises(DatasetFormatError):
         extract_omnisql_schema("Task Overview: no schema here")
+
+
+def test_default_system_prompt_keeps_skyrls_hash() -> None:
+    sha256 = system_prompt_sha256()
+
+    assert sha256 == SKYRL_PROMPT_SHA256
+
+
+def test_default_prompt_is_the_skyrl_variant() -> None:
+    default = build_skyrl_prompt(schema="s", external_knowledge="k", question="q")
+
+    variant = build_skyrl_prompt("s", "k", "q", PromptVariant.SKYRL)
+
+    assert default == variant
+
+
+def test_check_final_sql_variant_adds_one_line_after_the_final_answer_line() -> None:
+    skyrl = system_prompt(PromptVariant.SKYRL)
+
+    checked = system_prompt(PromptVariant.CHECK_FINAL_SQL)
+
+    final_answer_line = next(
+        line for line in skyrl.splitlines(keepends=True) if "If you find" in line
+    )
+    assert checked.replace(CHECK_LINE, "", 1) == skyrl
+    assert final_answer_line + CHECK_LINE in checked
+
+
+def test_check_final_sql_variant_changes_only_the_system_message() -> None:
+    skyrl_system, skyrl_user = build_skyrl_prompt("s", "k", "q")
+
+    system, user = build_skyrl_prompt("s", "k", "q", PromptVariant.CHECK_FINAL_SQL)
+
+    assert user == skyrl_user
+    assert system["content"] != skyrl_system["content"]
+
+
+def test_check_final_sql_variant_has_its_own_hash() -> None:
+    sha256 = system_prompt_sha256(PromptVariant.CHECK_FINAL_SQL)
+
+    assert sha256 == (
+        "d9d555d8106fa374795eac42715e2d71fae59af2d83bacee2ecb6a27b525f2f2"
+    )

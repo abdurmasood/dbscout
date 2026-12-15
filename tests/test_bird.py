@@ -8,7 +8,7 @@ from dbscout.data.bird import load_bird_dev
 from dbscout.data.databases import build_bird_dev_root
 from dbscout.data.errors import DatasetFormatError
 from dbscout.data.example import DataSource, Example
-from dbscout.data.prompt import build_skyrl_prompt
+from dbscout.data.prompt import PromptVariant, build_skyrl_prompt
 from dbscout.env.episode import Episode
 
 SCHEMA = "CREATE TABLE orders (id INTEGER, status TEXT);"
@@ -65,6 +65,21 @@ def test_loads_each_question_as_a_bird_example(tmp_path: Path) -> None:
             difficulty="simple",
         )
     ]
+
+
+def test_prompt_variant_reaches_every_question(tmp_path: Path) -> None:
+    bird_json, omnisql_json = write_files(tmp_path, [bird_row(7)], [omnisql_row()])
+
+    examples = load_bird_dev(
+        bird_json, omnisql_json, prompt_variant=PromptVariant.CHECK_FINAL_SQL
+    )
+
+    assert examples[0].prompt == build_skyrl_prompt(
+        SCHEMA,
+        "status 'S' means shipped",
+        "Question 7?",
+        PromptVariant.CHECK_FINAL_SQL,
+    )
 
 
 def test_limit_returns_only_the_first_questions(tmp_path: Path) -> None:

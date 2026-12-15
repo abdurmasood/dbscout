@@ -13,10 +13,12 @@ from dbscout.cli import (
     main,
     model_snapshot,
     needs_hash_seed,
+    sampling_params,
     sha256_of,
     vllm_engine_info,
     weight_hashes,
 )
+from dbscout.data.prompt import PromptVariant, system_prompt_sha256
 from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.turns import TurnLayout
 
@@ -35,6 +37,8 @@ def test_eval_defaults() -> None:
     assert args.turn_layout is TurnLayout.CONVERSATION
     assert args.questions is None
     assert args.samples == 1
+    assert args.temperature == 0.6
+    assert args.prompt_variant is PromptVariant.SKYRL
 
 
 def test_eval_accepts_overrides() -> None:
@@ -292,3 +296,75 @@ def test_manifest_records_bird_dev_runs_as_one_sample_without_a_questions_file(
 
     assert config["questions"] is None
     assert config["samples"] == 1
+
+
+def test_default_manifest_keeps_skyrls_prompt_hash_and_sampling(tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(["eval", "--engine", "vllm"])
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["system_prompt_sha256"] == (
+        "ccf3eb3a1a2f665c0abb08796216e05d0c615e758daf5c6b49f6fac938b37376"
+    )
+    assert config["prompt_variant"] == "skyrl"
+    assert config["sampling"] == {
+        "max_tokens": 3000,
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 0,
+        "stop": ["</sql>", "</solution>"],
+    }
+
+
+def test_manifest_records_greedy_temperature(tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(["eval", "--engine", "vllm", "--temperature", "0"])
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["sampling"]["temperature"] == 0.0
+    assert config["sampling"]["top_p"] == 0.95
+
+
+def test_manifest_records_the_prompt_variant_and_its_hash(tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(
+        ["eval", "--engine", "vllm", "--prompt-variant", "check-final-sql"]
+    )
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["prompt_variant"] == "check-final-sql"
+    assert config["system_prompt_sha256"] == system_prompt_sha256(
+        PromptVariant.CHECK_FINAL_SQL
+    )
+    assert config["sampling"]["temperature"] == 0.6
+
+
+def test_rejects_a_negative_temperature() -> None:
+    args = build_parser().parse_args(["eval", "--temperature", "-0.1"])
+
+    with pytest.raises(ValueError, match="--temperature must not be negative"):
+        check_args(args)
+
+
+def test_rejects_a_prompt_variant_for_a_training_parquet() -> None:
+    args = build_parser().parse_args(
+        ["eval", "--questions", "q.parquet", "--prompt-variant", "check-final-sql"]
+    )
+
+    with pytest.raises(ValueError, match="--prompt-variant only applies to BIRD dev"):
+        check_args(args)
+
+
+def test_greedy_flag_sets_the_episodes_sampling_temperature() -> None:
+    args = build_parser().parse_args(["eval", "--temperature", "0"])
+
+    params = sampling_params(args)
+
+    assert params.temperature == 0.0
+    assert (params.top_p, params.top_k, params.max_tokens) == (0.95, 0, 3000)

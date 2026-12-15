@@ -18,6 +18,7 @@ from typing import Any
 from dbscout.data.bird import load_bird_dev
 from dbscout.data.databases import build_bird_dev_root
 from dbscout.data.example import Example
+from dbscout.data.prompt import PromptVariant, system_prompt_sha256
 from dbscout.data.questions import load_questions, repeat_samples
 from dbscout.eval.metrics import format_summary, summarize
 from dbscout.eval.run_dir import RunDir
@@ -32,7 +33,6 @@ DEFAULT_DATA_ROOT = Path.home() / "data" / "sql" / "db_files" / "data"
 DEFAULT_RUN_DIR = Path("runs") / "qwen3-4b-bird-dev"
 _BIRD_DEV = Path("bird") / "dev_20240627"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SYSTEM_PROMPT = Path(__file__).parent / "data" / "skyrl_system_prompt.txt"
 
 
 class Engine(StrEnum):
@@ -107,6 +107,20 @@ def build_parser() -> argparse.ArgumentParser:
         "use_conversation_multi_turn=true), or all in one assistant message, as the "
         "first baselines ran.",
     )
+    run.add_argument(
+        "--temperature",
+        type=float,
+        default=SamplingParams().temperature,
+        help="Sampling temperature; 0 is greedy decoding.",
+    )
+    run.add_argument(
+        "--prompt-variant",
+        type=PromptVariant,
+        choices=list(PromptVariant),
+        default=PromptVariant.SKYRL,
+        help="BIRD dev's system prompt: SkyRL's, as training uses, or with one line "
+        "asking the model to run its final SQL before answering.",
+    )
     return parser
 
 
@@ -115,8 +129,9 @@ def check_args(args: argparse.Namespace) -> None:
 
     Raises:
         ValueError: If concurrency is below 1, or above 1 without vLLM (MLX runs
-            one generation at a time on the thread that loaded the model), or if
-            samples is below 1.
+            one generation at a time on the thread that loaded the model), if
+            samples is below 1, if temperature is negative, or if a prompt variant
+            is asked for with --questions, whose rows carry their own prompts.
     """
     if args.samples < 1:
         raise ValueError("--samples must be at least 1")
@@ -124,6 +139,10 @@ def check_args(args: argparse.Namespace) -> None:
         raise ValueError("--concurrency must be at least 1")
     if args.concurrency > 1 and args.engine is not Engine.VLLM:
         raise ValueError("--concurrency above 1 needs --engine vllm")
+    if args.temperature < 0:
+        raise ValueError("--temperature must not be negative")
+    if args.questions is not None and args.prompt_variant is not PromptVariant.SKYRL:
+        raise ValueError("--prompt-variant only applies to BIRD dev, not --questions")
 
 
 def needs_hash_seed(env: Mapping[str, str]) -> bool:
@@ -176,7 +195,9 @@ def _run_eval(args: argparse.Namespace) -> int:
         model,
         model_path,
         args.turn_layout,
-        RunConfig(db_root=db_root, max_turns=args.max_turns),
+        RunConfig(
+            db_root=db_root, sampling=sampling_params(args), max_turns=args.max_turns
+        ),
     )
     progress = _Progress(total=len(examples), done=len(run_dir.load_records()))
     print(
@@ -201,12 +222,22 @@ def _load_examples(args: argparse.Namespace) -> tuple[list[Example], list[Path],
         return repeat_samples(examples, args.samples), [args.questions], args.data_root
     dev_dir = args.data_root / _BIRD_DEV
     omnisql_json = args.data_root / "dev_bird.json"
-    examples = load_bird_dev(dev_dir / "dev.json", omnisql_json, limit=args.limit)
+    examples = load_bird_dev(
+        dev_dir / "dev.json",
+        omnisql_json,
+        limit=args.limit,
+        prompt_variant=args.prompt_variant,
+    )
     db_root = args.run_dir / "db_root"
     if not db_root.exists():
         build_bird_dev_root(dev_dir / "dev_databases", db_root)
     data_files = [dev_dir / "dev.json", omnisql_json]
     return repeat_samples(examples, args.samples), data_files, db_root
+
+
+def sampling_params(args: argparse.Namespace) -> SamplingParams:
+    """The run's generation settings: SkyRL's, with the requested temperature."""
+    return SamplingParams(temperature=args.temperature)
 
 
 def vllm_engine_info(
@@ -300,6 +331,7 @@ def weight_hashes(model_path: Path) -> dict[str, str]:
 def _run_config(
     args: argparse.Namespace, model_path: Path, data_files: list[Path]
 ) -> dict[str, Any]:
+    sampling = sampling_params(args)
     return {
         "git_commit": _git("rev-parse", "HEAD"),
         "git_dirty": bool(_git("status", "--porcelain")),
@@ -309,12 +341,13 @@ def _run_config(
         if is_hub_snapshot(model_path)
         else weight_hashes(model_path),
         "data_sha256": {path.name: sha256_of(path) for path in data_files},
-        "system_prompt_sha256": sha256_of(_SYSTEM_PROMPT),
+        "system_prompt_sha256": system_prompt_sha256(args.prompt_variant),
+        "prompt_variant": args.prompt_variant.value,
         "versions": {
             name: importlib.metadata.version(name)
             for name in _CLIENT_PACKAGES[args.engine]
         },
-        "sampling": vars(SamplingParams()) | {"stop": list(SamplingParams().stop)},
+        "sampling": vars(sampling) | {"stop": list(sampling.stop)},
         "max_turns": args.max_turns,
         "turn_layout": args.turn_layout.value,
         "limit": args.limit,
