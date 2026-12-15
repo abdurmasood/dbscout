@@ -1,5 +1,63 @@
 # Results
 
+## P2 seventh launch: Qwen3-4B repeating 650 learnable BIRD questions, stopped at step 30
+
+_Run 2026-12-15 on RunPod pod `nuoi7ek9qaiejb` (8× H100 SXM, secure cloud, EUR-IS-3, $35.12/h), 07:25:52–09:15 UTC: 109 min; the balance fell $61.55. Self-delete timer at 11:55:52 (4.5 h from pod start). Setup 07:28–07:34 (`pod_setup.sh` 5 min), training 07:34–08:58 (84 min), BIRD dev scoring 9 min, then a 6-minute hold while Rafey decided whether to resume from the step-30 checkpoint (Rafey said stop). Commit `c24d2a0`, clean in both manifests. Run folder: `runs/qwen3-4b-repeat-run7-20261215/` (gitignored); the model export and the batch dumps were not kept._
+
+Runs 4–6 changed the data three times and BIRD dev never moved. Our settings match MTIR-SQL and SkyRL-SQL except training length: every run showed each question at most once, while SkyRL-SQL showed each of its 653 questions 24–30 times. This run tests repetition: 650 questions, about 8 passes in 80 steps, with 200 other questions held back to tell learning from memorizing.
+
+**Split** (`scripts/train/split_repeat.py`, seed `20261215`): two disjoint random sets of `train_learnable.parquet`'s 2,487 rows, same 13 columns. `train_repeat650.parquet` (650 rows, sha256 `3883954e…`, 67 databases) and `heldout200.parquet` (200 rows, sha256 `6a4f998b…`, 59 databases). The held-back questions are new questions, not new databases. Base model's exact rate in the screen (all 5 tries, same sampling): **41.9%** on the 650, **38.9%** on the 200.
+
+Run 6's recipe (gym v1, base `Qwen/Qwen3-4B@1cfa9a72`, conversation layout, batch 64, 5 samples, lr 1e-6, KL off, 6 turns, temperature 0.6, top-p 0.95, 3,000 tokens per turn, `logprobs=null`, batch dumps on, exports every 10), with three changes: the training file is the 650 (650 // 64 = 10 steps per epoch, 8 epochs for 80 steps); the in-training eval is the 200 held-back questions instead of Spider dev, 5 samples each, every 10 steps and before training, scored by gym v1; and evals now sample at temperature 0.6, top-p 0.95, `logprobs=null` (run 6's Spider evals ran at SkyRL's eval default, temperature 1.0, top-p 1.0):
+
+```
+GYM=dbscout TRAIN_SET=bird MAX_STEPS=80 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_repeat650.parquet \
+VAL_FILE=$DBSCOUT_DATA/bird_train/heldout200.parquet scripts/train/qwen3_4b_small.sh
+```
+
+**Result: practice rate flat, stopped at step 30.** dT = +1.34 points (SE 2.23), short of the +2 needed, so the rule stopped training. The held-back rate rose more: dH = +4.50 points (SE 1.77, paired by question). The step-30 export answers 58.6% of BIRD dev right, against the base model's 58.5% and run 6's 58.2%, short of the ~61% bar.
+
+| Split | Questions | Answer correct | SkyRL correct | Format OK | Avg tool calls | Invalid SQL |
+|---|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | **58.6%** (58.5% / 58.2%) | **57.6%** (58.0% / 57.5%) | **97.6%** (97.8% / 97.7%) | 1.21 (1.24 / 1.32) | 6.3% (5.9% / 6.5%) |
+| Simple | 925 | 67.1% (66.3% / 65.8%) | 66.0% (65.6% / 65.1%) | 97.8% | 1.15 | 3.9% |
+| Moderate | 464 | 47.4% (49.6% / 48.3%) | 46.8% (49.4% / 47.6%) | 97.4% | 1.27 | 9.2% |
+| Challenging | 145 | 40.0% (37.2% / 41.4%) | 39.3% (37.2% / 40.7%) | 96.6% | 1.40 | 10.3% |
+
+In brackets: base model / sixth launch. Scored with `scripts/train/score_bird_dev.sh` and the baseline's settings (5 turns). Flips against the base model: +80 −78 (simple +43 −35, moderate +22 −32, challenging +15 −11); against run 6: +88 −82.
+
+**Held-back exact rate H** (200 questions × 5 samples, gym v1):
+
+| After step | 0 | 10 | 20 | 30 |
+|---|---:|---:|---:|---:|
+| H | 41.8% | 44.5% | 44.3% | 46.3% |
+
+Step-0 check: H = 41.8% against the screen's 38.9% on the same 200 questions (+2.9 points, under the 5-point flag).
+
+**Practice exact rate T and tied groups per step** (`scripts/train/repeat_report.py`, from the rewards saved beside each batch dump; T is the share of the 320 samples scoring 1.0):
+
+| Step | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| T | 46.9% | 39.7% | 52.2% | 40.3% | 43.8% | 43.4% | 41.9% | 41.6% | 48.8% | 43.4% |
+| Tied | 29.7% | 34.4% | 45.3% | 18.8% | 34.4% | 31.2% | 34.4% | 34.4% | 34.4% | 31.2% |
+| **Step** | **11** | **12** | **13** | **14** | **15** | **16** | **17** | **18** | **19** | **20** |
+| T | 50.6% | 41.6% | 47.2% | 37.5% | 47.5% | 44.7% | 53.8% | 49.1% | 39.1% | 41.2% |
+| Tied | 37.5% | 26.6% | 34.4% | 25.0% | 43.8% | 42.2% | 35.9% | 35.9% | 26.6% | 46.9% |
+| **Step** | **21** | **22** | **23** | **24** | **25** | **26** | **27** | **28** | **29** | **30** |
+| T | 47.2% | 49.7% | 41.2% | 49.4% | 47.8% | 46.6% | 38.1% | 33.8% | 50.3% | 51.2% |
+| Tied | 39.1% | 45.3% | 32.8% | 42.2% | 40.6% | 35.9% | 42.2% | 28.1% | 31.2% | 35.9% |
+
+Mean T: 44.2% over steps 1–10, 45.2% over 11–20, 45.5% over 21–30 (per-step SD over 1–10: 3.96 points). Tied groups 35.2% on average, rising from 32.8% to 37.3%. 1,703 of 9,600 samples got partial credit and 285 scored −1. By step 30 each question had been seen about 3 times.
+
+**Round-30 rule** (`dbscout.gym.repeat_rule`): dT = mean T over steps 21–30 minus steps 1–10; dH = H at step 30 minus step 0; "up" is +2 points or more. dT not up, so stop, whatever dH says. dH's standard error is paired by question (each question's exact share at step 30 minus step 0). dH is the larger move, but 200 questions give an SE of about 1.8 points, so +4.5 is 2.5 SE: suggestive, not settled. It did not show on BIRD dev (+0.1 point).
+
+**After step 1** the batch dump showed gym v1's rewards (`check_dump_rewards.py`): 68 of 320 rewards were partial (0.0002 to 0.5), 11 were −1, 3 of those with exactly one closed `<solution>`.
+
+**Step time** 136.7 s on average (median 131.8 s, 104–225 s). Each held-back eval (1,000 trajectories) took 139–174 s; a checkpoint 54–60 s and an export 30–34 s. At step 5 the projection put step 80 plus BIRD dev scoring and copy-back at about 11:18 UTC; at step 11 about 11:27; both inside the 4 h 15 min target (11:40:52).
+
+**Decision: dbscout training stops here, at the base model's 58.5%.** Three data changes (runs 4–6) and repetition (this run) all left BIRD dev within noise of the base model.
+
 ## P2 sixth launch: Qwen3-4B after 30 GRPO steps with gym v1 on the learnable BIRD questions
 
 _Run 2026-12-15 on RunPod pod `6vjxahajonm8r9` (8× H100 SXM, secure cloud, AP-IN-2, $35.12/h), 00:15:24–02:05 UTC: 110 min; the balance fell $61.82. Setup 00:18–00:26 (`pod_setup.sh` 7 min, then a fix to its last check; below). The first training attempt crashed in the step-0 eval and was relaunched at 00:34 (below), training ran 00:34–01:55 (80 min), BIRD dev scoring 9 min. Commit `1445619`, clean in both manifests. Run folder: `runs/qwen3-4b-learnable-run6-20261215/` (gitignored); the model export and the batch dumps were not kept._
