@@ -6,13 +6,16 @@
   run 7's train_repeat650.parquet and heldout200.parquet from
   scripts/train/split_repeat.py (2026-12-15), or run 8's
   train_minus_heldout_dbs.parquet and heldout_dbs.parquet from
-  scripts/train/split_heldout_dbs.py (2026-12-15); all data="bird".
+  scripts/train/split_heldout_dbs.py (2026-12-15); all data="bird". Or option B's
+  Spider train_spider.parquet from scripts/train/build_spider_train.py
+  (2026-12-15); all data="spider".
 - Every question's database is where SkyRL's text2sql env looks for it:
-  <db_path>/bird/train/train_databases/<db_id>/<db_id>.sqlite.
+  <db_path>/bird/train/train_databases/<db_id>/<db_id>.sqlite for BIRD,
+  <db_path>/spider/database/<db_id>/<db_id>.sqlite for Spider.
 - A random sample of correct SQLs returns rows through skyrl-gym's grader, as at
   build time (every kept question's correct SQL returns at least one row).
-- The SQL tool stops a slow query at its time limit: a self-join on BIRD's largest
-  table (language_corpus.biwords, 129M rows) must come back as "SQL Timeout".
+- For BIRD, the SQL tool stops a slow query at its time limit: a self-join on BIRD's
+  largest table (language_corpus.biwords, 129M rows) must come back as "SQL Timeout".
 
 Needs pyarrow and skyrl-gym, so run it with SkyRL's venv:
     $SKYRL_VENV/bin/python scripts/train/check_bird_train.py \
@@ -44,7 +47,11 @@ KNOWN_FILES = {
     # split by database, 10 databases held out, seed 20261215
     "40eebfe8cb39403d13c4a0ec63d3afd1db3318a732db80f1b55705ceea043836": 2283,
     "d288ab9b9ef85910bc890c998dbe901fa17b95f7a4355e8090e13ce66ccd0447": 204,
+    # train_spider.parquet: Spider train without leaky databases or bad gold SQL
+    "2834a20aff3da667af6049aea2fda731d81a7ebc4467c8af2252ac7e04cb4d92": 6557,
 }
+# Where SkyRL's text2sql env reads each data set's databases, under db_path.
+DATABASE_FOLDERS = {"bird": "bird/train/train_databases", "spider": "spider/database"}
 SAMPLE_SIZE = 64
 GRADING_TIMEOUT_S = 30  # skyrl_gym calculate_reward_single's default
 SLOW_SQL = (
@@ -52,18 +59,19 @@ SLOW_SQL = (
 )
 
 
-def check_rows(parquet: Path, databases: Path) -> list[dict]:
+def check_rows(parquet: Path, db_path: Path) -> tuple[list[dict], Path]:
     digest = hashlib.sha256(parquet.read_bytes()).hexdigest()
     assert digest in KNOWN_FILES, f"{parquet} has unknown SHA-256 {digest}"
     rows = pq.read_table(parquet).to_pylist()
     expected_rows = KNOWN_FILES[digest]
     assert len(rows) == expected_rows, f"{len(rows)} rows, expected {expected_rows}"
-    assert {row["data"] for row in rows} == {"bird"}
+    [data] = {row["data"] for row in rows}
+    databases = db_path / DATABASE_FOLDERS[data]
     db_ids = {row["db_id"] for row in rows}
     missing = sorted(d for d in db_ids if not (databases / d / f"{d}.sqlite").is_file())
     assert not missing, f"missing databases: {missing}"
-    print(f"{len(rows)} rows, {len(db_ids)} databases, none missing", flush=True)
-    return rows
+    print(f"{len(rows)} {data} rows, {len(db_ids)} databases, none missing", flush=True)
+    return rows, databases
 
 
 def check_gold_sample(rows: list[dict], databases: Path) -> None:
@@ -96,10 +104,10 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("\n".join(__doc__.strip().splitlines()[-3:]), file=sys.stderr)
         return 2
-    databases = Path(argv[1]) / "bird" / "train" / "train_databases"
-    rows = check_rows(Path(argv[0]), databases)
+    rows, databases = check_rows(Path(argv[0]), Path(argv[1]))
     check_gold_sample(rows, databases)
-    check_tool_timeout(databases)
+    if rows[0]["data"] == "bird":
+        check_tool_timeout(databases)
     return 0
 
 

@@ -68,7 +68,7 @@ def _to_row(
         input_seq = omnisql_row["input_seq"]
         # The files share no ID column, and OmniSQL's output_seq is a worked answer,
         # not the correct SQL; the question text confirms the pairing instead.
-        if _omnisql_question(input_seq) != _joined_question(evidence, question):
+        if omnisql_question(input_seq) != _joined_question(evidence, question):
             raise DatasetFormatError(f"rows misaligned at train.json index {index}")
         schema = extract_omnisql_schema(input_seq)
         system, user = build_skyrl_prompt(schema, evidence, question)
@@ -91,7 +91,12 @@ def _to_row(
         raise DatasetFormatError(f"row {index} is missing field {missing}") from missing
 
 
-def _omnisql_question(input_seq: str) -> str:
+def omnisql_question(input_seq: str) -> str:
+    """The question text of an OmniSQL prompt (with BIRD's evidence line, if any).
+
+    Raises:
+        DatasetFormatError: If the question markers are missing.
+    """
     start = input_seq.find(_QUESTION_START)
     end = input_seq.find(_QUESTION_END, start)
     if start == -1 or end == -1:
