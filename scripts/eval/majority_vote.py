@@ -1,4 +1,4 @@
-"""Majority vote over a multi-sample eval's tries, rescored on the local databases.
+"""Majority vote over several tries per question, rescored on the local databases.
 
 Re-runs each try's final SQL read-only, with SkyRL's grading timeout (30 s) and row
 comparison (a set of row tuples), groups each question's tries by the rows they
@@ -12,16 +12,24 @@ Writes, to OUTPUT:
   and as recorded), the vote, and whether it is right.
 - summary.json: the numbers printed at the end.
 
-Needs pyarrow (`uv run --with pyarrow`):
+Two sources of tries. `screen`: one multi-sample eval of a training parquet (tries
+recorded as <id>#<k>); needs pyarrow (`uv run --with pyarrow`):
 
-    uv run --with pyarrow python scripts/eval/majority_vote.py \
+    uv run --with pyarrow python scripts/eval/majority_vote.py screen \
         runs/bird-train-screen-20261215/shards/pool.parquet ~/data/bird_train \
         runs/bird-train-screen-20261215/merged/episodes.jsonl \
         runs/cheap-checks-20261215/majority-vote
+
+`runs`: several single-sample BIRD dev runs, one try each, in the order given; the
+first is also the baseline the vote is compared with, question by question:
+
+    uv run python scripts/eval/majority_vote.py runs ~/data/sql/db_files/data \
+        runs/cheap-checks-20261215/vote-bird-dev BASELINE_RUN RUN2 RUN3 ...
 """
 
 import argparse
 import json
+import math
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -29,18 +37,19 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-import pyarrow.parquet as pq
 from skyrl_gym.envs.sql.utils import (
     execute_sql_wrapper_single,
     verify_format_and_extract,
 )
 
 import dbscout.env.episode  # noqa: F401  makes skyrl-gym's connections read-only
+from dbscout.data.bird import load_bird_dev
 from dbscout.data.questions import examples_from_rows
 from dbscout.eval.vote import majority_vote
 
 GRADING_TIMEOUT_S = 30  # SkyRL's calculate_reward_single default
 BIRD_TRAIN_DATABASES = Path("bird") / "train" / "train_databases"
+BIRD_DEV = Path("bird") / "dev_20240627"
 
 
 class TryStatus(StrEnum):
@@ -103,6 +112,8 @@ def load_questions(
     pool: Path, data_root: Path, episodes: Path
 ) -> list[tuple[str, str, str, list[dict[str, Any]]]]:
     """Each question's id, database file, correct SQL and tries in try order."""
+    import pyarrow.parquet as pq
+
     examples = {
         example.id: example
         for example in examples_from_rows(pq.read_table(pool).to_pylist())
@@ -139,6 +150,53 @@ def load_questions(
     ]
 
 
+def load_bird_dev_runs(
+    data_root: Path, run_dirs: list[Path]
+) -> list[tuple[str, str, str, list[dict[str, Any]]]]:
+    """BIRD dev questions with one try per run, in run order.
+
+    Raises:
+        ValueError: If a run lacks a question or holds several tries of one.
+    """
+    dev = data_root / BIRD_DEV
+    examples = load_bird_dev(dev / "dev.json", data_root / "dev_bird.json")
+    runs = []
+    for run_dir in run_dirs:
+        with (run_dir / "episodes.jsonl").open() as file:
+            records = [json.loads(line) for line in file]
+        by_question = {record["example_id"]: record for record in records}
+        if len(by_question) != len(records) or by_question.keys() != {
+            example.id for example in examples
+        }:
+            raise ValueError(f"{run_dir} does not hold one try per BIRD dev question")
+        runs.append((run_dir.name, by_question))
+    databases = dev / "dev_databases"
+    return [
+        (
+            example.id,
+            str(databases / example.db_id / f"{example.db_id}.sqlite"),
+            example.gold_sql,
+            [
+                {
+                    "example_id": f"{name}:{example.id}",
+                    "final_sql": by_question[example.id]["final_sql"],
+                    "answer_correct": by_question[example.id]["answer_correct"],
+                }
+                for name, by_question in runs
+            ],
+        )
+        for example in examples
+    ]
+
+
+def paired_difference(rows: list[dict[str, Any]], key: str, other: Any) -> dict:
+    """Mean over questions of row[key] minus other(row), with its standard error."""
+    diffs = [float(row[key]) - other(row) for row in rows]
+    mean = sum(diffs) / len(diffs)
+    variance = sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)
+    return {"mean": mean, "se": math.sqrt(variance / len(diffs))}
+
+
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Single try, vote and best-of-n accuracy, agreement buckets and ties."""
     questions = len(rows)
@@ -164,21 +222,39 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "ties_vote_correct": sum(row["tied"] and row["vote_correct"] for row in rows),
         "gold_failed": sum(row["gold_failed"] for row in rows),
         "status": dict(Counter(s for row in rows for s in row["status"])),
+        "vote_minus_single_try": paired_difference(
+            rows, "vote_correct", lambda row: sum(row["correct"]) / len(row["correct"])
+        ),
+        # The first try as recorded: for `runs`, the baseline run's own score.
+        "vote_minus_first_try_recorded": paired_difference(
+            rows, "vote_correct", lambda row: float(row["recorded_correct"][0])
+        ),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("pool", type=Path, help="The parquet the eval ran.")
-    parser.add_argument(
+    sources = parser.add_subparsers(dest="source", required=True)
+    screen = sources.add_parser("screen", help="One multi-sample training eval.")
+    screen.add_argument("pool", type=Path, help="The parquet the eval ran.")
+    screen.add_argument(
         "data_root", type=Path, help="Holds bird/train/train_databases."
     )
-    parser.add_argument("episodes", type=Path, help="The eval's episodes.jsonl.")
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--workers", type=int, default=8)
+    screen.add_argument("episodes", type=Path, help="The eval's episodes.jsonl.")
+    screen.add_argument("output", type=Path)
+    runs = sources.add_parser("runs", help="Several single-sample BIRD dev runs.")
+    runs.add_argument("data_root", type=Path, help="OmniSQL's data folder.")
+    runs.add_argument("output", type=Path)
+    runs.add_argument("run_dirs", type=Path, nargs="+", help="Baseline run first.")
+    for source in (screen, runs):
+        source.add_argument("--workers", type=int, default=8)
     args = parser.parse_args(argv)
 
-    questions = load_questions(args.pool, args.data_root, args.episodes)
+    questions = (
+        load_questions(args.pool, args.data_root, args.episodes)
+        if args.source == "screen"
+        else load_bird_dev_runs(args.data_root, args.run_dirs)
+    )
     args.output.mkdir(parents=True, exist_ok=True)
     rows = []
     with (
