@@ -53,6 +53,7 @@ class EpisodeRecord:
         turns: Model turns used.
         tool_calls: SQL calls the environment actually ran.
         sql_errors: Of those, how many returned an error or timed out.
+        length_limited_turns: Model turns cut at the sampling token limit.
         final_sql: SQL from the <solution> block, or None if there was none.
         answer_correct: final_sql returns the correct results, ignoring format.
         format_ok: The transcript follows SkyRL's tag rules.
@@ -66,6 +67,7 @@ class EpisodeRecord:
     turns: int
     tool_calls: int
     sql_errors: int
+    length_limited_turns: int
     final_sql: str | None
     answer_correct: bool
     format_ok: bool
@@ -101,7 +103,7 @@ class EpisodeRunner:
         started = time.monotonic()
         episode = Episode(example, self._config.db_root, self._config.max_turns)
         prompt = self._turns.first_prompt(episode.reset())
-        transcript, turns, tool_calls, sql_errors = "", 0, 0, 0
+        transcript, turns, tool_calls, sql_errors, length_limited = "", 0, 0, 0, 0
 
         while True:
             completion = self._model.complete(prompt, self._config.sampling)
@@ -110,6 +112,7 @@ class EpisodeRunner:
             transcript += action
             prompt += action
             turns += 1
+            length_limited += completion.finish_reason == "length"
             if result.done or result.observation is None:
                 break
             tool_calls += 1
@@ -127,6 +130,7 @@ class EpisodeRunner:
             turns=turns,
             tool_calls=tool_calls,
             sql_errors=sql_errors,
+            length_limited_turns=length_limited,
             final_sql=final_sql,
             answer_correct=final_sql is not None and episode.answer_matches(final_sql),
             format_ok=Episode.format_ok(transcript),

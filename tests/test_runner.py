@@ -136,6 +136,19 @@ def test_conversation_layout_leaves_a_turn_cut_at_the_token_limit_open(
     assert model.prompts[1].startswith(FIRST_PROMPT + "<think>long\n<|im_start|>user\n")
 
 
+def test_counts_turns_cut_at_the_token_limit(spider_db_root: Path) -> None:
+    model = ScriptedModel(
+        [
+            Completion(text="<think>long", finish_reason="length"),
+            f"<think>b</think><solution>{COUNT_ORDERS}",
+        ]
+    )
+
+    record = make_runner(model, spider_db_root).run(EXAMPLE)
+
+    assert record.length_limited_turns == 1
+
+
 def test_does_not_double_close_when_server_keeps_the_stop_string(
     spider_db_root: Path,
 ) -> None:
@@ -176,6 +189,7 @@ def test_record_converts_to_a_json_ready_dict(spider_db_root: Path) -> None:
         "turns": 1,
         "tool_calls": 0,
         "sql_errors": 0,
+        "length_limited_turns": 0,
         "final_sql": COUNT_ORDERS,
         "answer_correct": True,
         "format_ok": True,
