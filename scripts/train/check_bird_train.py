@@ -1,7 +1,9 @@
 """Checks BIRD train on the pod before training on it.
 
-- The parquet is the one scripts/train/build_bird_train.py wrote on 2026-12-14
-  (SHA-256 below): 8,774 questions, all data="bird".
+- The parquet is one of the known BIRD train files (SHA-256 and row count below):
+  train_filtered.parquet from scripts/train/build_bird_train.py (2026-12-14), or
+  train_learnable.parquet from scripts/train/select_learnable.py (2026-12-15);
+  all data="bird".
 - Every question's database is where SkyRL's text2sql env looks for it:
   <db_path>/bird/train/train_databases/<db_id>/<db_id>.sqlite.
 - A random sample of correct SQLs returns rows through skyrl-gym's grader, as at
@@ -11,7 +13,7 @@
 
 Needs pyarrow and skyrl-gym, so run it with SkyRL's venv:
     $SKYRL_VENV/bin/python scripts/train/check_bird_train.py \
-        $DBSCOUT_DATA/bird_train/train_filtered.parquet $DBSCOUT_DATA/db_files/data
+        $BIRD_TRAIN_FILE $DBSCOUT_DATA/db_files/data
 """
 
 import hashlib
@@ -24,8 +26,14 @@ import pyarrow.parquet as pq
 from skyrl_gym.envs.sql.utils import execute_sql_wrapper_single
 from skyrl_gym.tools.sql import SQLCodeExecutorToolGroup
 
-EXPECTED_SHA256 = "44956096a74e8a141c27056054d40b98983b287b4f787352b88a6e1c257877ae"
-EXPECTED_ROWS = 8774
+# SHA-256 -> rows of each known BIRD train file.
+KNOWN_FILES = {
+    # train_filtered.parquet
+    "44956096a74e8a141c27056054d40b98983b287b4f787352b88a6e1c257877ae": 8774,
+    # train_learnable.parquet: the questions the base model's 5 samples score
+    # differently under gym v1 (runs/bird-train-screen-20261215/)
+    "edc5771bae3b0a046bf9c4b71b7a3634942022bcaa6732d7339bca4d6c417213": 2487,
+}
 SAMPLE_SIZE = 64
 GRADING_TIMEOUT_S = 30  # skyrl_gym calculate_reward_single's default
 SLOW_SQL = (
@@ -35,9 +43,10 @@ SLOW_SQL = (
 
 def check_rows(parquet: Path, databases: Path) -> list[dict]:
     digest = hashlib.sha256(parquet.read_bytes()).hexdigest()
-    assert digest == EXPECTED_SHA256, f"{parquet} has SHA-256 {digest}"
+    assert digest in KNOWN_FILES, f"{parquet} has unknown SHA-256 {digest}"
     rows = pq.read_table(parquet).to_pylist()
-    assert len(rows) == EXPECTED_ROWS, f"{len(rows)} rows, expected {EXPECTED_ROWS}"
+    expected_rows = KNOWN_FILES[digest]
+    assert len(rows) == expected_rows, f"{len(rows)} rows, expected {expected_rows}"
     assert {row["data"] for row in rows} == {"bird"}
     db_ids = {row["db_id"] for row in rows}
     missing = sorted(d for d in db_ids if not (databases / d / f"{d}.sqlite").is_file())
