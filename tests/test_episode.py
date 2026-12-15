@@ -165,3 +165,17 @@ def test_answer_matches_when_results_equal_the_correct_results(
 )
 def test_format_ok_applies_skyrls_format_rules(transcript: str, expected: bool) -> None:
     assert Episode.format_ok(transcript) is expected
+
+
+def test_result_rows_runs_sql_as_the_grader_does(spider_db_root: Path) -> None:
+    episode = Episode(make_example(), spider_db_root)
+
+    assert episode.result_rows(COUNT_ORDERS) == frozenset({(5,)})
+    assert episode.result_rows("SELECT id FROM orders WHERE id > 99") == frozenset()
+    assert episode.result_rows("SELECT nope FROM orders") is None
+
+
+def test_result_rows_does_not_use_the_correct_sql(spider_db_root: Path) -> None:
+    episode = Episode(make_example(gold_sql="SELECT broken"), spider_db_root)
+
+    assert episode.result_rows(COUNT_ORDERS) == frozenset({(5,)})

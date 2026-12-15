@@ -21,8 +21,16 @@ from dbscout.data.example import Example
 from dbscout.data.prompt import PromptVariant, system_prompt_sha256
 from dbscout.data.questions import load_questions, repeat_samples
 from dbscout.eval.metrics import format_summary, summarize
+from dbscout.eval.pick import FROZEN_BACKUP
 from dbscout.eval.run_dir import RunDir
-from dbscout.eval.runner import EpisodeRecord, EpisodeRunner, RunConfig, evaluate
+from dbscout.eval.runner import (
+    EpisodeRecord,
+    EpisodeRunner,
+    QuestionRunner,
+    RunConfig,
+    VotingRunner,
+    evaluate,
+)
 from dbscout.eval.turns import TurnFormatter, TurnLayout
 from dbscout.model_client import CompletionModel, ModelClient, SamplingParams
 from dbscout.setup.pins import QWEN3_4B
@@ -85,6 +93,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=1,
         help="Episodes per question; above 1 they are recorded as <id>#<k>.",
     )
+    run.add_argument(
+        "--attempts",
+        type=int,
+        default=1,
+        help="Answer each question this many times and keep the answer the frozen "
+        "backup vote picks by the rows each final SQL returns (docs/picking-frozen.md"
+        "); 5 is the voted setting. 1 answers once.",
+    )
     run.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     run.add_argument("--max-turns", type=int, default=5)
     run.add_argument("--limit", type=int, default=None, help="First N questions.")
@@ -130,11 +146,13 @@ def check_args(args: argparse.Namespace) -> None:
     Raises:
         ValueError: If concurrency is below 1, or above 1 without vLLM (MLX runs
             one generation at a time on the thread that loaded the model), if
-            samples is below 1, if temperature is negative, or if a prompt variant
+            samples or attempts is below 1, if temperature is negative, or if a prompt variant
             is asked for with --questions, whose rows carry their own prompts.
     """
     if args.samples < 1:
         raise ValueError("--samples must be at least 1")
+    if args.attempts < 1:
+        raise ValueError("--attempts must be at least 1")
     if args.concurrency < 1:
         raise ValueError("--concurrency must be at least 1")
     if args.concurrency > 1 and args.engine is not Engine.VLLM:
@@ -191,7 +209,7 @@ def _run_eval(args: argparse.Namespace) -> int:
     run_dir = RunDir(args.run_dir, config | {"engine": engine})
 
     model = client if args.engine is Engine.VLLM else _mlx_model(model_path)
-    runner = _build_runner(
+    runner: QuestionRunner = _build_runner(
         model,
         model_path,
         args.turn_layout,
@@ -199,11 +217,13 @@ def _run_eval(args: argparse.Namespace) -> int:
             db_root=db_root, sampling=sampling_params(args), max_turns=args.max_turns
         ),
     )
+    if args.attempts > 1:
+        runner = VotingRunner(runner, db_root, args.attempts)
     progress = _Progress(total=len(examples), done=len(run_dir.load_records()))
     print(
         f"run: {args.run_dir}  episodes: {len(examples)}  already done: {progress.done}"
         f"  engine: {args.engine}  concurrency: {args.concurrency}"
-        f"  turn layout: {args.turn_layout}"
+        f"  turn layout: {args.turn_layout}  attempts: {args.attempts}"
     )
     records = evaluate(
         examples, runner, run_dir, on_record=progress, concurrency=args.concurrency
@@ -354,7 +374,15 @@ def _run_config(
         "questions": None if args.questions is None else str(args.questions),
         "samples": args.samples,
         "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
-    }
+    } | _vote_config(args.attempts)
+
+
+def _vote_config(attempts: int) -> dict[str, Any]:
+    # Recorded only when voting, so single-try manifests stay as they were and
+    # earlier runs still resume.
+    if attempts == 1:
+        return {}
+    return {"attempts": attempts, "vote_rule": FROZEN_BACKUP.name}
 
 
 def _git(*command: str) -> str:

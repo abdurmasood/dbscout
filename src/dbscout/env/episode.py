@@ -13,12 +13,17 @@ import skyrl_gym.envs.sql.utils as skyrl_reward
 import skyrl_gym.tools.sql as skyrl_tool
 from omegaconf import DictConfig
 from skyrl_gym.envs.sql.env import SQLEnv
-from skyrl_gym.envs.sql.utils import calculate_reward_single, verify_format_and_extract
+from skyrl_gym.envs.sql.utils import (
+    calculate_reward_single,
+    execute_sql_wrapper_single,
+    verify_format_and_extract,
+)
 
 from dbscout.data.example import Example, Message
 from dbscout.env.sql_tool import connect_read_only
 
 DEFAULT_MAX_TURNS = 5  # SkyRL's own default
+GRADING_TIMEOUT_S = 30  # SkyRL's calculate_reward_single default
 
 
 class _ReadOnlySqlite3:
@@ -116,6 +121,25 @@ class Episode:
             well_formed, self._example.gold_sql, self._env.db_file
         )
         return reward == 1.0
+
+    def result_rows(self, sql: str) -> frozenset | None:
+        """The rows sql returns, run the way SkyRL's grader runs an answer.
+
+        Never reads the correct SQL: this is what a vote among answers may see.
+        Same format check, connection and 30 s limit as answer_matches.
+
+        Returns:
+            The rows as a set of tuples, or None if sql fails SkyRL's tag check,
+            errors or times out.
+        """
+        well_formed = f"<think>.</think><solution>{sql}</solution>"
+        is_valid, _, extracted, _ = verify_format_and_extract(well_formed)
+        if not is_valid:
+            return None
+        _, _, rows, _, _ = execute_sql_wrapper_single(
+            self._env.db_file, extracted, GRADING_TIMEOUT_S, well_formed
+        )
+        return rows
 
     @staticmethod
     def format_ok(transcript: str) -> bool:

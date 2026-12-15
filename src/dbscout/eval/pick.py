@@ -163,3 +163,40 @@ FROZEN_MAIN = Rule(
     ),
 )
 FROZEN_BACKUP = Rule("frozen backup: empty doesn't vote", drop_empty=True)
+
+
+def pick_by_rows(
+    rows: Sequence[frozenset | None], rule: Rule = FROZEN_BACKUP
+) -> int | None:
+    """The index of the try to answer with, judged only by the rows each try returned.
+
+    This is the picking step dbscout runs when it answers a question several times
+    (dbscout.eval.runner.VotingRunner). It sees each try's rows and nothing else, so
+    only rules that need nothing more are accepted: exact groups, no tie-breaks, no
+    weights and no lone-NULL check (the plain vote and FROZEN_BACKUP).
+
+    Args:
+        rows: Each try's rows as SkyRL's grader returns them (a set of row tuples),
+            in try order; None for a try that errored or gave no answer.
+        rule: How to pick; FROZEN_BACKUP unless asked otherwise.
+
+    Returns:
+        The earliest try holding the chosen rows, or None when no try returned rows.
+
+    Raises:
+        ValueError: If the rule reads anything besides the rows' identity and count.
+    """
+    if (
+        rule.grouping is not Grouping.EXACT
+        or rule.tiebreak
+        or rule.weight is not None
+        or rule.drop_null
+    ):
+        raise ValueError(f"rule {rule.name!r} needs more than the rows to pick")
+    return pick(
+        rule,
+        [
+            TryFacts(exact=result, n_rows=0 if result is None else len(result))
+            for result in rows
+        ],
+    )
