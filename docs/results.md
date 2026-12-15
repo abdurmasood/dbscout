@@ -1,5 +1,29 @@
 # Results
 
+## P2 Spider pilot screen: base Qwen3-4B on 400 Spider train questions, 5 samples each
+
+_Run 2026-12-15 on RunPod: one RTX 4090 pod (secure cloud, $0.89/h, `dbscout-spider-pilot`, id `vd8757641ydvnd`), 13:15–14:22 UTC, 66 min, $0.98, then terminated. Commit `a96a6d4`, clean in the manifest. Run folder: `runs/spider-pilot-screen-20261215/` (gitignored). Kept questions: `~/data/spider/spider_pilot400_learnable.parquet` (80 rows, sha256 `c18ecb5c…`)._
+
+This is option B's pilot: should Spider train questions join BIRD train's for the held-out-database run? It checks for gym, prompt and database problems before paying for the full screen, and measures how many questions it would keep.
+
+`scripts/train/sample_questions.py` drew 400 of the 6,557 questions in `~/data/spider/train_spider.parquet` (seed 20261215, sha256 `8dadb69c…`). The pod range-read Spider's 166 databases from the pinned `data.zip` with `scripts/train/fetch_spider.py` (9 s). It ran `dbscout eval --engine vllm --questions spider_pilot400.parquet --samples 5` with the BIRD screen's settings; the manifest differs from a BIRD screen shard's only in commit and question file. `score_groups.py` rescored every episode with gym v1 on the Mac (0 observation mismatches, 0 SkyRL replay differences), and `select_learnable.py` kept the questions whose 5 gym v1 rewards are not all equal. Spider was screened on its own: its `extra_info.index` overlaps BIRD's.
+
+| 5 samples under gym v1 | Questions | Share | BIRD screen |
+|---|---:|---:|---:|
+| All 5 exact right (1.0) | 273 | 68.2% | 48.5% |
+| All 5 score 0 | 17 | 4.2% | 16.8% |
+| All 5 tied at one partial score | 30 | 7.5% | 4.7% |
+| All 5 −1 | 0 | 0.0% | 0.0% |
+| **1–4 exact right** | **72** | 18.0% | 21.9% |
+| **0 exact right, differing partial credit** | **8** | 2.0% | 8.0% |
+| **Kept** | **80** | **20.0%** | **29.9%** |
+
+Over all 2,000 attempts: answer correct 79.0% (BIRD train 60.6%), format OK 99.5%, 0.89 queries and 1.89 turns per attempt. Gym v1 outcomes: 1,580 exact, 288 near miss, 100 wrong rows, 17 no rows, 10 SQL error, 5 bad format; mean reward +0.835. No tool call timed out. Several of the 30 partial-credit ties are Spider gold quirks: one gold SQL filters `width > 5` for "length above 5", and another selects the columns in the other order.
+
+Projected to all 6,557 questions, 20.0% kept (95% interval 16.2–23.8%, with finite-population correction) is about 1,311 questions (1,062–1,560).
+
+**Time and cost.** 2,000 attempts took 29.9 min with 32 in flight (0.9 s each), and setup took 3.7 min. That works out to $0.0011 a question, half the BIRD screen's rate, so the other 6,157 questions would cost about $7–8. The pod then sat idle for 31 of its 66 minutes ($0.46) because the wait loop's process check matched its own command.
+
 ## P2 seventh launch: Qwen3-4B repeating 650 learnable BIRD questions, stopped at step 30
 
 _Run 2026-12-15 on RunPod pod `nuoi7ek9qaiejb` (8× H100 SXM, secure cloud, EUR-IS-3, $35.12/h), 07:25:52–09:15 UTC: 109 min; the balance fell $61.55. Self-delete timer at 11:55:52 (4.5 h from pod start). Setup 07:28–07:34 (`pod_setup.sh` 5 min), training 07:34–08:58 (84 min), BIRD dev scoring 9 min, then a 6-minute hold while Rafey decided whether to resume from the step-30 checkpoint (Rafey said stop). Commit `c24d2a0`, clean in both manifests. Run folder: `runs/qwen3-4b-repeat-run7-20261215/` (gitignored); the model export and the batch dumps were not kept._
