@@ -162,6 +162,38 @@ Projected to all 6,557 questions, 20.0% kept (95% interval 16.2–23.8%, with fi
 
 **Time and cost.** 2,000 attempts took 29.9 min with 32 in flight (0.9 s each), and setup took 3.7 min. That works out to $0.0011 a question, half the BIRD screen's rate, so the other 6,157 questions would cost about $7–8. The pod then sat idle for 31 of its 66 minutes ($0.46) because the wait loop's process check matched its own command.
 
+## P2 cheap checks: raising BIRD dev without training (majority vote, greedy, a prompt line)
+
+_Run 2026-12-15. Check 1 on the Mac. Checks 2–3 on RunPod pod `rd9n0pygw94rqd` (RTX 4090, secure, US-TX-3, $0.89/h), 11:31–13:49 UTC, about $2.05. Check 4 on 4 RTX 4090 pods (`dbscout-vote-s1..s4`), 13:49–15:00 UTC, about $4.03. Evals ran commit `324b2d6`, clean in every manifest. Run folder: `runs/cheap-checks-20261215/` (gitignored), with the full write-up in its `report.md`._
+
+Four RL runs left BIRD dev flat (58.4 / 58.0 / 58.2 / 58.6 against 58.5), so these checks look for a gain without training. Base `Qwen/Qwen3-4B@1cfa9a72` throughout. Pass mark: +2 points over 58.5 (one SE is about 1.3 points).
+
+| Check | Score | Change | SE | Passed? |
+|---|---:|---:|---:|---|
+| Baseline (BIRD dev, 1 try) | 58.5 | | | |
+| 1. Majority vote, BIRD **train** (8,318 q): single try → vote → best of 5 | 60.8 → **63.4** → 70.4 | +2.6 vs single try | 0.17 | yes, on train only |
+| 2. Greedy decoding (T 0) | 58.0 | −0.5 | 0.85 | no |
+| 3. Prompt line: run the final SQL first | 58.3 | −0.1 | 0.86 | no |
+| 4. Majority vote, BIRD dev (5 answers): single try → vote → best of 5 | 58.1 → **60.6** → 67.5 | **+2.15** | 0.62 | **yes** (bar 60.5, cleared by 0.1) |
+
+Changes for checks 2–4 are paired with the baseline run over the same 1,534 BIRD dev questions.
+
+**1. Majority vote on the question screen.** Each of the screen's 41,590 tries (5 per question, 6 turns, T 0.6) was re-run read-only on the Mac with SkyRL's grader (rows as a set, 30 s): 99.83% agree with what the pod recorded. Tries vote with the rows they return; errored or empty answers don't vote; on a tie the earliest try's group wins (`dbscout.eval.vote`, `scripts/eval/majority_vote.py`). Biggest group 5/5: 5,162 questions, 4/5: 1,356, 3/5: 1,068, fewer: 732; 314 ties.
+
+**2–3. Greedy and the prompt line.** Both used `dbscout eval --engine vllm` with the baseline's harness (conversation layout, 5 turns, 3,000 tokens per turn, 32 in flight each), at the same time on one vLLM server. New options: `--temperature` and `--prompt-variant check-final-sql`. The variant adds one line after the system prompt's final-answer line: "Before you give the final <solution>, run your final SQL once in a <sql> block and check that its result makes sense." Its sha256 is `d9d555d8…`; the default prompt keeps `ccf3eb3a…`.
+
+| | Baseline | Greedy | Prompt line |
+|---|---:|---:|---:|
+| Answer correct / right with good format / format OK | 58.5 / 58.0 / 97.8 | 58.0 / 57.6 / 97.0 | 58.3 / 58.0 / 97.9 |
+| Flips wrong→right / right→wrong | | +81 / −89 | +85 / −87 |
+| Turn-limit hits (5 turns, no answer) | 18 | 37 | 22 |
+| Turns cut at 3,000 tokens | ~146* | 196 | 123 |
+| Final SQL first run in an earlier `<sql>` | 77.9% | 83.6% | 82.4% |
+
+\* Re-counted from the transcripts by tokenizing each turn; the baseline didn't record it. Runs now record `length_limited_turns` per episode. Greedy loops more (twice the turn-limit hits). The prompt line makes the model check its final SQL a little more often, but accuracy doesn't move.
+
+**4. Majority vote on BIRD dev.** Default prompt, because check 3 gained less than +2. The baseline run is answer 1, since its manifest matches the new runs except the commit and two fields with default values. Four new full runs, one per pod, give answers 2–5, all with the baseline's settings. The rule is the same as check 1. Vote 60.6% against 58.5%: +2.15 (SE 0.62), with 62 questions flipping to right and 29 to wrong. Biggest group 5/5: 929 questions, 4/5: 261, 3/5: 211, fewer: 133; 72 ties. The four new runs alone score 57.6–58.4%. vLLM refused a request with HTTP 400 three times (s1 twice, s4 once), most likely a prompt past the 40,960-token context. Those runs were resumed in place, which redrew the up-to-32 questions in flight each time.
+
 ## P2 seventh launch: Qwen3-4B repeating 650 learnable BIRD questions, stopped at step 30
 
 _Run 2026-12-15 on RunPod pod `nuoi7ek9qaiejb` (8× H100 SXM, secure cloud, EUR-IS-3, $35.12/h), 07:25:52–09:15 UTC: 109 min; the balance fell $61.55. Self-delete timer at 11:55:52 (4.5 h from pod start). Setup 07:28–07:34 (`pod_setup.sh` 5 min), training 07:34–08:58 (84 min), BIRD dev scoring 9 min, then a 6-minute hold while Rafey decided whether to resume from the step-30 checkpoint (Rafey said stop). Commit `c24d2a0`, clean in both manifests. Run folder: `runs/qwen3-4b-repeat-run7-20261215/` (gitignored); the model export and the batch dumps were not kept._
