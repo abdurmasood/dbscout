@@ -20,7 +20,13 @@
 #       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_minus_heldout_dbs.parquet \
 #       VAL_FILE=$DBSCOUT_DATA/bird_train/heldout_dbs.parquet \
 #       scripts/train/qwen3_4b_small.sh                          # run 8 (held-out databases)
+#   GYM=dbscout TRAIN_SET=bird MAX_STEPS=70 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+#       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_bird_spider.parquet \
+#       VAL_FILE=$DBSCOUT_DATA/bird_train/heldout_dbs.parquet \
+#       scripts/train/qwen3_4b_small.sh trainer.seed=9           # run 9 (8b with a new seed)
 #
+# trainer.seed (SkyRL's default 42, used by runs 1-8b) seeds the train data order, the
+# vLLM engines' sampling and torch/numpy/random on the trainers.
 # By default both stop after exactly 30 steps (MAX_STEPS) with a Spider-dev eval
 # every 5 (EVAL_INTERVAL). Only the training file, the epoch count and the save
 # intervals differ between the two (the TRAIN_SET block below). GYM picks the
