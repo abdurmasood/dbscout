@@ -8,7 +8,8 @@
   train_minus_heldout_dbs.parquet and heldout_dbs.parquet from
   scripts/train/split_heldout_dbs.py (2026-12-15); all data="bird". Or option B's
   Spider train_spider.parquet from scripts/train/build_spider_train.py
-  (2026-12-15); all data="spider".
+  (2026-12-15); all data="spider". Or option B's merged training file from
+  scripts/train/merge_train_sets.py (BIRD and Spider rows together).
 - Every question's database is where SkyRL's text2sql env looks for it:
   <db_path>/bird/train/train_databases/<db_id>/<db_id>.sqlite for BIRD,
   <db_path>/spider/database/<db_id>/<db_id>.sqlite for Spider.
@@ -49,6 +50,9 @@ KNOWN_FILES = {
     "d288ab9b9ef85910bc890c998dbe901fa17b95f7a4355e8090e13ce66ccd0447": 204,
     # train_spider.parquet: Spider train without leaky databases or bad gold SQL
     "2834a20aff3da667af6049aea2fda731d81a7ebc4467c8af2252ac7e04cb4d92": 6557,
+    # train_bird_spider.parquet: train_minus_heldout_dbs.parquet plus the Spider
+    # questions the pilot and full screens kept (80 + 1,142), merge_train_sets.py
+    "f36f033c6a27da457e8c04ffac6059beb1835353e1180173a5236da2a53e0428": 3505,
 }
 # Where SkyRL's text2sql env reads each data set's databases, under db_path.
 DATABASE_FOLDERS = {"bird": "bird/train/train_databases", "spider": "spider/database"}
@@ -59,30 +63,42 @@ SLOW_SQL = (
 )
 
 
-def check_rows(parquet: Path, db_path: Path) -> tuple[list[dict], Path]:
+def db_file(db_path: Path, row: dict) -> Path:
+    folder = db_path / DATABASE_FOLDERS[row["data"]] / row["db_id"]
+    return folder / f"{row['db_id']}.sqlite"
+
+
+def check_rows(parquet: Path, db_path: Path) -> list[dict]:
     digest = hashlib.sha256(parquet.read_bytes()).hexdigest()
     assert digest in KNOWN_FILES, f"{parquet} has unknown SHA-256 {digest}"
     rows = pq.read_table(parquet).to_pylist()
     expected_rows = KNOWN_FILES[digest]
     assert len(rows) == expected_rows, f"{len(rows)} rows, expected {expected_rows}"
-    [data] = {row["data"] for row in rows}
-    databases = db_path / DATABASE_FOLDERS[data]
-    db_ids = {row["db_id"] for row in rows}
-    missing = sorted(d for d in db_ids if not (databases / d / f"{d}.sqlite").is_file())
-    assert not missing, f"missing databases: {missing}"
-    print(f"{len(rows)} {data} rows, {len(db_ids)} databases, none missing", flush=True)
-    return rows, databases
+    for data in sorted({row["data"] for row in rows}):
+        of_data = [row for row in rows if row["data"] == data]
+        db_ids = {row["db_id"] for row in of_data}
+        missing = sorted(
+            {row["db_id"] for row in of_data if not db_file(db_path, row).is_file()}
+        )
+        assert not missing, f"missing {data} databases: {missing}"
+        print(
+            f"{len(of_data)} {data} rows, {len(db_ids)} databases, none missing",
+            flush=True,
+        )
+    return rows
 
 
-def check_gold_sample(rows: list[dict], databases: Path) -> None:
+def check_gold_sample(rows: list[dict], db_path: Path) -> None:
     sample = random.Random(0).sample(rows, SAMPLE_SIZE)
     started = time.monotonic()
     empty = []
     for row in sample:
-        db_file = str(databases / row["db_id"] / f"{row['db_id']}.sqlite")
         sql = row["reward_spec"]["ground_truth"]
-        if not execute_sql_wrapper_single(db_file, sql, GRADING_TIMEOUT_S, "")[2]:
-            empty.append(row["extra_info"]["index"])
+        result = execute_sql_wrapper_single(
+            str(db_file(db_path, row)), sql, GRADING_TIMEOUT_S, ""
+        )
+        if not result[2]:
+            empty.append((row["data"], row["extra_info"]["index"]))
     elapsed = time.monotonic() - started
     assert not empty, f"correct SQL returned no rows or failed: {empty}"
     print(
@@ -104,10 +120,11 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print("\n".join(__doc__.strip().splitlines()[-3:]), file=sys.stderr)
         return 2
-    rows, databases = check_rows(Path(argv[0]), Path(argv[1]))
-    check_gold_sample(rows, databases)
-    if rows[0]["data"] == "bird":
-        check_tool_timeout(databases)
+    db_path = Path(argv[1])
+    rows = check_rows(Path(argv[0]), db_path)
+    check_gold_sample(rows, db_path)
+    if any(row["data"] == "bird" for row in rows):
+        check_tool_timeout(db_path / DATABASE_FOLDERS["bird"])
     return 0
 
 
