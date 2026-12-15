@@ -12,6 +12,10 @@
 #   GYM=dbscout TRAIN_SET=bird MAX_STEPS=80 EVAL_INTERVAL=10 KEEP_EXPORTS=30 \
 #       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_learnable.parquet \
 #       scripts/train/qwen3_4b_small.sh                          # run 6
+#   GYM=dbscout TRAIN_SET=bird MAX_STEPS=80 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+#       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_repeat650.parquet \
+#       VAL_FILE=$DBSCOUT_DATA/bird_train/heldout200.parquet \
+#       scripts/train/qwen3_4b_small.sh                          # run 7
 #
 # By default both stop after exactly 30 steps (MAX_STEPS) with a Spider-dev eval
 # every 5 (EVAL_INTERVAL). Only the training file, the epoch count and the save
@@ -19,6 +23,9 @@
 # reward environment (the GYM block below; docs/gym-v1.md); its optional waste
 # penalty is an extra argument, e.g. dbscout.waste_penalty=0.05. KEEP_EXPORTS lists
 # export steps the pruning below never deletes, e.g. "30" to score it later.
+# VAL_FILE (env.sh) is the eval set; EVAL_SAMPLES samples per eval question (default 1).
+# Evals sample like the question screen and the BIRD dev scoring: temperature 0.6,
+# top-p 0.95 (launches 1-6 left SkyRL's eval default, temperature 1.0, top-p 1.0).
 #
 # Writes to $RUN_DIR: train-<time>.log (the full log), rewards.tsv (average reward
 # per step, refreshed every 2 minutes), tensorboard/ (every metric), ckpts/ (at
@@ -46,7 +53,8 @@ TRAIN_BATCH_SIZE=64                     # recipe: 256
 MAX_STEPS="${MAX_STEPS:-30}"            # recipe: unset (epochs decide)
 EVAL_INTERVAL="${EVAL_INTERVAL:-5}"     # recipe: 5
 KEEP_EXPORTS="${KEEP_EXPORTS:-}"
-for number in "$MAX_STEPS" "$EVAL_INTERVAL" $KEEP_EXPORTS; do
+EVAL_SAMPLES="${EVAL_SAMPLES:-1}"       # recipe: unset (1)
+for number in "$MAX_STEPS" "$EVAL_INTERVAL" "$EVAL_SAMPLES" $KEEP_EXPORTS; do
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || { echo "Not a step count: $number" >&2; exit 1; }
 done
 case "$TRAIN_SET" in
@@ -101,7 +109,7 @@ esac
 # wandb needs an account key on the pod; tensorboard writes local files instead.
 LOGGER="${LOGGER:-tensorboard}"         # recipe: wandb
 
-for path in "$MODEL_PATH/config.json" "$TRAIN_FILE" "$TRAIN_DATABASES" "$DB_PATH/spider/database"; do
+for path in "$MODEL_PATH/config.json" "$TRAIN_FILE" "$VAL_FILE" "$TRAIN_DATABASES" "$DB_PATH/spider/database"; do
     [[ -e "$path" ]] || { echo "Missing $path; run scripts/train/pod_setup.sh first" >&2; exit 1; }
 done
 
@@ -136,8 +144,8 @@ DISK_LIMIT_PERCENT=90
     echo "model: $MODEL_PATH"
     echo "train set: $TRAIN_SET"
     echo "gym: $GYM ($ENTRYPOINT, env_class=$ENV_CLASS)"
-    echo "steps: $MAX_STEPS, epochs: $EPOCHS, eval every $EVAL_INTERVAL, keep exports: ${KEEP_EXPORTS:-none}"
-    sha256sum "$TRAIN_FILE" "$DATA_DIR/validation.parquet"
+    echo "steps: $MAX_STEPS, epochs: $EPOCHS, eval every $EVAL_INTERVAL x $EVAL_SAMPLES samples, keep exports: ${KEEP_EXPORTS:-none}"
+    sha256sum "$TRAIN_FILE" "$VAL_FILE"
     nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | sort | uniq -c
     echo "extra overrides: $*"
 } > "$RUN_DIR/manifest.txt"
@@ -189,7 +197,7 @@ cd "$SKYRL_DIR"
 "$SKYRL_VENV/bin/python" -m "$ENTRYPOINT" `# recipe: skyrl.train.entrypoints.main_base` \
   trainer.algorithm.advantage_estimator="grpo" \
   data.train_data="['$TRAIN_FILE']" \
-  data.val_data="['$DATA_DIR/validation.parquet']" \
+  data.val_data="['$VAL_FILE']" `# recipe: validation.parquet` \
   trainer.policy.model.path="$MODEL_PATH" \
   trainer.epochs=$EPOCHS \
   trainer.max_training_steps="$MAX_STEPS" `# recipe: unset` \
@@ -233,6 +241,10 @@ cd "$SKYRL_DIR"
   generator.sampling_params.stop='["</sql>", "</solution>"]' \
   generator.eval_sampling_params.stop='["</sql>", "</solution>"]' \
   generator.eval_sampling_params.max_generate_length=$MAX_GENERATE_LENGTH \
+  generator.eval_sampling_params.temperature=0.6 `# recipe: unset (1.0)` \
+  generator.eval_sampling_params.top_p=0.95 `# recipe: unset (1.0)` \
+  generator.eval_sampling_params.logprobs=null `# recipe: unset (1)` \
+  generator.eval_n_samples_per_prompt="$EVAL_SAMPLES" `# recipe: unset (1)` \
   environment.skyrl_gym.text2sql.db_path="$DB_PATH" \
   trainer.logger="$LOGGER" \
   trainer.project_name="dbscout" `# recipe: skyrlsql` \

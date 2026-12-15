@@ -33,6 +33,8 @@ case "$TRAIN_SET" in
         || { echo "TRAIN_SET=bird: copy train_filtered.parquet to $BIRD_TRAIN_FILE first" >&2; exit 1; } ;;
     *) echo "TRAIN_SET must be skyrl or bird, not $TRAIN_SET" >&2; exit 1 ;;
 esac
+[[ -f "$VAL_FILE" || "$VAL_FILE" == "$DBSCOUT_DATA/validation.parquet" ]] \
+    || { echo "copy the eval set to $VAL_FILE first" >&2; exit 1; }
 mkdir -p "$WORK" "$RUN_DIR"
 
 step "System packages"
@@ -113,6 +115,11 @@ if [[ "$TRAIN_SET" == bird ]]; then
     step "BIRD train: rows, databases, a sample of correct SQL, the SQL time limit"
     "$SKYRL_VENV/bin/python" "$REPO_ROOT/scripts/train/check_bird_train.py" \
         "$BIRD_TRAIN_FILE" "$DBSCOUT_DATA/db_files/data"
+fi
+if [[ "$VAL_FILE" != "$DBSCOUT_DATA/validation.parquet" ]]; then
+    step "Held-back eval set (BIRD train questions): rows, databases, correct SQL"
+    "$SKYRL_VENV/bin/python" "$REPO_ROOT/scripts/train/check_bird_train.py" \
+        "$VAL_FILE" "$DBSCOUT_DATA/db_files/data"
 fi
 
 step "Ready. Free disk:"
