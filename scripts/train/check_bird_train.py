@@ -4,7 +4,9 @@
   train_filtered.parquet from scripts/train/build_bird_train.py (2026-12-14),
   train_learnable.parquet from scripts/train/select_learnable.py (2026-12-15), or
   run 7's train_repeat650.parquet and heldout200.parquet from
-  scripts/train/split_repeat.py (2026-12-15); all data="bird".
+  scripts/train/split_repeat.py (2026-12-15), or run 8's
+  train_minus_heldout_dbs.parquet and heldout_dbs.parquet from
+  scripts/train/split_heldout_dbs.py (2026-12-15); all data="bird".
 - Every question's database is where SkyRL's text2sql env looks for it:
   <db_path>/bird/train/train_databases/<db_id>/<db_id>.sqlite.
 - A random sample of correct SQLs returns rows through skyrl-gym's grader, as at
@@ -38,6 +40,10 @@ KNOWN_FILES = {
     # train_learnable.parquet's rows, seed 20261215
     "3883954e4a6226195517cb87276563ae5789f83b380e9c799603578fe821f38c": 650,
     "6a4f998b8b29417bd598fdad832a32de19589b690497eaed2f2042f662ebce6b": 200,
+    # train_minus_heldout_dbs.parquet and heldout_dbs.parquet: train_learnable.parquet
+    # split by database, 10 databases held out, seed 20261215
+    "40eebfe8cb39403d13c4a0ec63d3afd1db3318a732db80f1b55705ceea043836": 2283,
+    "d288ab9b9ef85910bc890c998dbe901fa17b95f7a4355e8090e13ce66ccd0447": 204,
 }
 SAMPLE_SIZE = 64
 GRADING_TIMEOUT_S = 30  # skyrl_gym calculate_reward_single's default
