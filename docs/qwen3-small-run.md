@@ -28,6 +28,9 @@ pod_setup.sh ──► qwen3_4b_small.sh ──► dbscout eval (BIRD dev) ─�
 | `TRAIN_SET=bird` (`env.sh`) | Trains on BIRD train instead (fifth launch). `pod_setup.sh` then also runs `python -m dbscout.setup bird-train-dbs` (unzips BIRD train's 69 databases, 32.4 GB, from `data.zip`) and `check_bird_train.py`; the launch script switches the training file, `epochs=1` and saves every 10 steps |
 | `scripts/train/check_bird_train.py` | On the pod: the copied BIRD parquet's SHA-256 and 8,774 rows, every database in place, 64 sampled correct SQLs return rows, and the SQL tool cuts a slow query on the 129M-row table at 5 s |
 | `scripts/train/zero_signal.py` | Per step, the share of GRPO groups whose 5 samples all scored the same (advantage 0), from the batch dumps (`dump_data_batch=true`); runs in SkyRL's venv |
+| `scripts/train/split_repeat.py` | Run 7: splits `train_learnable.parquet` into two disjoint random sets with a fixed seed (`dbscout.gym.repeat_split`): 650 questions to train on repeatedly and 200 held back for the in-training eval; prints each file's SHA-256 and the base model's exact rate on it from the question screen |
+| `VAL_FILE`, `EVAL_SAMPLES` (`env.sh`, launch script) | The in-training eval set (default Spider dev) and samples per eval question (default 1). Evals now sample at temperature 0.6, top-p 0.95 with `logprobs=null`; launches 1-6 used SkyRL's eval defaults (temperature 1.0, top-p 1.0, logprobs 1) |
+| `scripts/train/repeat_report.py` | Run 7: per-step practice exact rate T and tied-group share, the held-back exact rate H at every eval, and the round-30 check (`dbscout.gym.repeat_rule`: dT and dH with standard errors) |
 
 ## Differences from `run_skyrl_sql.sh`
 
