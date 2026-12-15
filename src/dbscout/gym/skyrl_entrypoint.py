@@ -17,7 +17,6 @@ to the batch dump (dbscout.gym.step_scores): SkyRL drops them from the batch bef
 dumping it.
 """
 
-import functools
 import sys
 from pathlib import Path
 
@@ -31,7 +30,7 @@ from skyrl.train.utils import initialize_ray
 from skyrl_gym.envs import register
 
 from dbscout.gym import step_scores
-from dbscout.gym.env import ENV_ID, create_env
+from dbscout.gym.env import ENV_ID, EnvEntryPoint
 from dbscout.gym.settings import GymSettings, split_overrides
 
 
@@ -99,7 +98,7 @@ def _use_configured_env(dataset: PromptDataset) -> PromptDataset:
 
 @ray.remote(num_cpus=1)
 def skyrl_entrypoint(cfg: SkyRLTrainConfig, settings: GymSettings) -> None:
-    register(id=ENV_ID, entry_point=functools.partial(create_env, settings))
+    register(id=ENV_ID, entry_point=EnvEntryPoint(settings))
     DbscoutPPOExp(cfg).run()
 
 

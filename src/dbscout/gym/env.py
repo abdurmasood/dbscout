@@ -151,3 +151,23 @@ class DbscoutSqlEnv(SQLEnv):
             self.db_file, sql, GRADING_TIMEOUT_S, ""
         )
         return rows
+
+
+@dataclass(frozen=True)
+class EnvEntryPoint:
+    """The entry point skyrl_entrypoint.py registers: create_env with bound settings.
+
+    skyrl_gym uses an entry point twice: it calls it to build each env (make), and
+    it calls its aggregate_metrics after every rollout (aggregate_for_environment
+    in skyrl_gym/metrics.py). A bare functools.partial has no aggregate_metrics,
+    so SkyRL's first rollout, the step-0 eval, failed with one.
+    """
+
+    settings: GymSettings
+
+    def __call__(self, env_config: Any, extras: dict[str, Any]) -> DbscoutSqlEnv:
+        return create_env(self.settings, env_config, extras)
+
+    @staticmethod
+    def aggregate_metrics(metrics: list[dict[str, Any]]) -> dict[str, Any]:
+        return DbscoutSqlEnv.aggregate_metrics(metrics)
