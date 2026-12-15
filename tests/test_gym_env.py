@@ -1,4 +1,3 @@
-import functools
 import sqlite3
 from pathlib import Path
 
@@ -7,8 +6,9 @@ import skyrl_gym
 from omegaconf import DictConfig
 from skyrl_gym.envs import deregister, register
 from skyrl_gym.envs.sql.env import SQLEnv
+from skyrl_gym.metrics import aggregate_for_environment
 
-from dbscout.gym.env import ENV_ID, DbscoutSqlEnv, create_env
+from dbscout.gym.env import ENV_ID, DbscoutSqlEnv, EnvEntryPoint
 from dbscout.gym.replay import replay, same_observation, split_transcript
 from dbscout.gym.scoring import Outcome
 from dbscout.gym.settings import GymSettings
@@ -165,7 +165,7 @@ def test_skyrl_gym_make_builds_the_env_with_bound_settings(
     spider_db_root: Path,
 ) -> None:
     settings = GymSettings(str(spider_db_root))
-    register(id=ENV_ID, entry_point=functools.partial(create_env, settings))
+    register(id=ENV_ID, entry_point=EnvEntryPoint(settings))
     try:
         env = skyrl_gym.make(ENV_ID, env_config={}, extras=extras())
     finally:
@@ -173,6 +173,22 @@ def test_skyrl_gym_make_builds_the_env_with_bound_settings(
 
     assert isinstance(env, DbscoutSqlEnv)
     assert env.step(solution(COUNT_SHIPPED))["reward"] == 1.0
+
+
+def test_skyrl_gym_averages_the_registered_envs_rollout_metrics(
+    spider_db_root: Path,
+) -> None:
+    # SkyRL's generator calls this after every rollout, the step-0 eval included.
+    env = DbscoutSqlEnv(GymSettings(str(spider_db_root)), extras())
+    env.step(solution(COUNT_SHIPPED))
+    episode = env.get_metrics()
+    register(id=ENV_ID, entry_point=EnvEntryPoint(GymSettings(str(spider_db_root))))
+    try:
+        averaged = aggregate_for_environment(ENV_ID, [episode, episode])
+    finally:
+        deregister(ENV_ID)
+
+    assert averaged["outcome_exact"] == 1.0
 
 
 def test_replay_of_a_skyrl_gym_episode_matches_and_rescores(
