@@ -16,6 +16,10 @@
 #       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_repeat650.parquet \
 #       VAL_FILE=$DBSCOUT_DATA/bird_train/heldout200.parquet \
 #       scripts/train/qwen3_4b_small.sh                          # run 7
+#   GYM=dbscout TRAIN_SET=bird MAX_STEPS=70 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+#       BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_minus_heldout_dbs.parquet \
+#       VAL_FILE=$DBSCOUT_DATA/bird_train/heldout_dbs.parquet \
+#       scripts/train/qwen3_4b_small.sh                          # run 8 (held-out databases)
 #
 # By default both stop after exactly 30 steps (MAX_STEPS) with a Spider-dev eval
 # every 5 (EVAL_INTERVAL). Only the training file, the epoch count and the save

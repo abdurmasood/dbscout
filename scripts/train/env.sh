@@ -16,8 +16,9 @@ export TIMER_DEADLINE_FILE="${TIMER_DEADLINE_FILE:-/root/self_delete.deadline}"
 export TRAIN_SET="${TRAIN_SET:-skyrl}"
 export BIRD_TRAIN_FILE="${BIRD_TRAIN_FILE:-$DBSCOUT_DATA/bird_train/train_filtered.parquet}"
 # The in-training eval set: Spider dev (launches 1-6), or BIRD train questions held
-# back from training (run 7: heldout200.parquet from split_repeat.py, copied from the
-# Mac like BIRD_TRAIN_FILE).
+# back from training (run 7: heldout200.parquet from split_repeat.py; run 8: whole
+# databases, heldout_dbs.parquet from split_heldout_dbs.py; copied from the Mac like
+# BIRD_TRAIN_FILE).
 export VAL_FILE="${VAL_FILE:-$DBSCOUT_DATA/validation.parquet}"
 # Which reward environment scores the samples: "skyrl" (skyrl-gym's text2sql,
 # launches 1-5) or "dbscout" (dbscout.gym, docs/gym-v1.md).
