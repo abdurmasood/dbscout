@@ -20,6 +20,7 @@ from dbscout.cli import (
 )
 from dbscout.data.prompt import PromptVariant, system_prompt_sha256
 from dbscout.eval.metrics import format_summary, summarize
+from dbscout.eval.pick import FROZEN_BACKUP
 from dbscout.eval.turns import TurnLayout
 
 
@@ -368,3 +369,38 @@ def test_greedy_flag_sets_the_episodes_sampling_temperature() -> None:
 
     assert params.temperature == 0.0
     assert (params.top_p, params.top_k, params.max_tokens) == (0.95, 0, 3000)
+
+
+def test_eval_answers_once_by_default() -> None:
+    args = build_parser().parse_args(["eval"])
+
+    assert args.attempts == 1
+
+
+def test_eval_rejects_fewer_than_one_attempt() -> None:
+    args = build_parser().parse_args(["eval", "--attempts", "0"])
+
+    with pytest.raises(ValueError, match="--attempts must be at least 1"):
+        check_args(args)
+
+
+def test_single_try_manifest_has_no_vote_settings(tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(["eval", "--engine", "vllm"])
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert "attempts" not in config
+    assert "vote_rule" not in config
+
+
+def test_manifest_records_the_attempts_and_vote_rule(tmp_path: Path) -> None:
+    data = tmp_path / "dev.json"
+    data.write_text("[]")
+    args = build_parser().parse_args(["eval", "--engine", "vllm", "--attempts", "5"])
+
+    config = _run_config(args, SNAPSHOT, [data])
+
+    assert config["attempts"] == 5
+    assert config["vote_rule"] == FROZEN_BACKUP.name

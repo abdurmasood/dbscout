@@ -9,14 +9,15 @@ the layout (skyrl_gym SQLEnv._get_reward).
 import dataclasses
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from dbscout.data.example import Example
 from dbscout.env.episode import DEFAULT_MAX_TURNS, Episode
+from dbscout.eval.pick import FROZEN_BACKUP, Rule, pick_by_rows
 from dbscout.eval.run_dir import RunDir
 from dbscout.eval.turns import TurnFormatter
 from dbscout.model_client import CompletionModel, SamplingParams
@@ -76,6 +77,32 @@ class EpisodeRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
+
+
+@dataclass(frozen=True)
+class VotedRecord(EpisodeRecord):
+    """A question answered several times, keeping the answer the vote picked.
+
+    The fields shared with EpisodeRecord are the picked attempt's, except seconds,
+    which is the sum over every attempt.
+
+    Attributes:
+        picked: Index of the attempt whose answer this is. When no attempt
+            returned rows, the first attempt.
+        attempt_rows: Rows each attempt's final SQL returned when re-run for the
+            vote; None for an error or no answer.
+        attempts: Every attempt's own record, in attempt order.
+    """
+
+    picked: int
+    attempt_rows: tuple[int | None, ...]
+    attempts: tuple[dict[str, Any], ...]
+
+
+class QuestionRunner(Protocol):
+    """Answers one question and returns its record."""
+
+    def run(self, example: Example) -> EpisodeRecord: ...
 
 
 class EpisodeRunner:
@@ -139,9 +166,85 @@ class EpisodeRunner:
         )
 
 
+def vote(
+    example: Example,
+    attempts: Sequence[EpisodeRecord],
+    db_root: Path,
+    rule: Rule = FROZEN_BACKUP,
+) -> VotedRecord:
+    """Picks one of several attempts at a question by the rows their final SQL returns.
+
+    Each attempt's final SQL is re-run on the question's database; the rule
+    (dbscout.eval.pick.pick_by_rows) sees only those rows, never the correct SQL,
+    its rows, or an attempt's reward or correctness.
+
+    Args:
+        example: The question; only its database is used.
+        attempts: The attempts' records, in attempt order.
+        db_root: Folder laid out the way SkyRL expects.
+        rule: How to pick; FROZEN_BACKUP (docs/picking-frozen.md) by default.
+
+    Returns:
+        The picked attempt's record with every attempt attached; seconds is the
+        attempts' total.
+    """
+    episode = Episode(example, db_root)
+    rows = [
+        None if record.final_sql is None else episode.result_rows(record.final_sql)
+        for record in attempts
+    ]
+    picked = pick_by_rows(rows, rule)
+    picked = 0 if picked is None else picked
+    chosen = attempts[picked]
+    return VotedRecord(
+        **dataclasses.asdict(chosen)
+        | {"seconds": round(sum(record.seconds for record in attempts), 2)},
+        picked=picked,
+        attempt_rows=tuple(None if result is None else len(result) for result in rows),
+        attempts=tuple(record.to_dict() for record in attempts),
+    )
+
+
+class VotingRunner:
+    """Answers each question several times and keeps the attempt the vote picks.
+
+    Attempts run one after another with the same harness and prompt, so this is
+    thread-safe if the inner runner is.
+    """
+
+    def __init__(
+        self,
+        runner: EpisodeRunner,
+        db_root: Path,
+        attempts: int,
+        rule: Rule = FROZEN_BACKUP,
+    ) -> None:
+        """Creates a voting runner.
+
+        Args:
+            runner: Runs one attempt.
+            db_root: Folder laid out the way SkyRL expects; the vote re-runs each
+                attempt's final SQL there.
+            attempts: Attempts per question.
+            rule: How to pick; FROZEN_BACKUP by default.
+
+        Raises:
+            ValueError: If attempts is below 1.
+        """
+        if attempts < 1:
+            raise ValueError(f"attempts must be at least 1, got {attempts}")
+        self._runner, self._db_root = runner, db_root
+        self._attempts, self._rule = attempts, rule
+
+    def run(self, example: Example) -> VotedRecord:
+        """Runs every attempt at one question and returns the vote's pick."""
+        attempts = [self._runner.run(example) for _ in range(self._attempts)]
+        return vote(example, attempts, self._db_root, self._rule)
+
+
 def evaluate(
     examples: Iterable[Example],
-    runner: EpisodeRunner,
+    runner: QuestionRunner,
     run_dir: RunDir,
     on_record: Callable[[EpisodeRecord], None] | None = None,
     concurrency: int = 1,
@@ -175,7 +278,7 @@ def evaluate(
 
 
 def _run_in_order(
-    runner: EpisodeRunner, examples: list[Example], _concurrency: int
+    runner: QuestionRunner, examples: list[Example], _concurrency: int
 ) -> Iterator[EpisodeRecord]:
     # In the caller's thread: MLX models only run on the thread that loaded them.
     for example in examples:
@@ -183,7 +286,7 @@ def _run_in_order(
 
 
 def _run_in_threads(
-    runner: EpisodeRunner, examples: list[Example], concurrency: int
+    runner: QuestionRunner, examples: list[Example], concurrency: int
 ) -> Iterator[EpisodeRecord]:
     # Threads suffice: episodes wait on the model server and on SQLite, which both
     # release the GIL. The first failure stops the run; queued questions are dropped

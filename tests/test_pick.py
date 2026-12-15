@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from dbscout.eval.pick import (
     FROZEN_BACKUP,
     FROZEN_MAIN,
@@ -9,6 +11,7 @@ from dbscout.eval.pick import (
     TieBreak,
     TryFacts,
     pick,
+    pick_by_rows,
 )
 from dbscout.eval.vote import majority_vote
 
@@ -131,3 +134,24 @@ def test_frozen_backup_differs_from_the_plain_vote_only_on_empty_results() -> No
 
     assert pick(PLAIN_VOTE, tries) == 0
     assert pick(FROZEN_BACKUP, tries) == 2
+
+
+def test_pick_by_rows_skips_empty_results_under_the_frozen_backup() -> None:
+    empty, found = frozenset(), frozenset({(1,)})
+
+    assert pick_by_rows([empty, empty, found]) == 2
+    assert pick_by_rows([None, empty, empty]) == 1
+    assert pick_by_rows([None, None]) is None
+    assert pick_by_rows([empty, empty, found], PLAIN_VOTE) == 0
+
+
+def test_pick_by_rows_groups_rows_python_counts_equal() -> None:
+    # SkyRL grades by Python equality, so 1 and 1.0 are the same answer.
+    assert (
+        pick_by_rows([frozenset({(2,)}), frozenset({(1,)}), frozenset({(1.0,)})]) == 1
+    )
+
+
+def test_pick_by_rows_rejects_rules_that_need_more_than_the_rows() -> None:
+    with pytest.raises(ValueError, match="needs more than the rows"):
+        pick_by_rows([frozenset()], FROZEN_MAIN)
