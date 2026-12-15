@@ -1,5 +1,29 @@
 # Results
 
+## P2 Spider full screen: base Qwen3-4B on the other 6,157 Spider train questions, 5 samples each
+
+_Run 2026-12-15 on RunPod: four RTX 4090 pods (secure cloud, $0.89/h each, `dbscout-spider-b2-0` to `-3`, ids `20fhb1i1358oum`, `8yw5xbc8bcjor8`, `s292vh3d10d1hb`, `inxeblkj5tn1um`), 17:10–19:20 UTC, 475.8 pod-minutes, $7.06, each terminated once its run folder was copied back. Commit `055c914`, clean in every manifest. Run folder: `runs/spider-full-screen-20261215/` (gitignored). Kept questions: `~/data/spider/spider_rest6157_learnable.parquet` (1,142 rows, sha256 `e2ecf3ec…`)._
+
+This is option B's full screen (B2), approved by Rafey on 2026-12-15 after the [pilot](#p2-spider-pilot-screen-base-qwen3-4b-on-400-spider-train-questions-5-samples-each). It screens every Spider train question the pilot did not: all of `~/data/spider/train_spider.parquet` except the 400 pilot questions. The 6,157 were dealt round-robin into 4 shards (`shard_questions.py`), one per pod. Each pod ran the pilot's exact settings; every manifest differs from the pilot's only in commit and question file. `merge_shards.py` joined the 30,785 episodes, `score_groups.py` rescored them with gym v1 on the Mac, and `select_learnable.py` kept the questions whose 5 rewards are not all equal. Spider is keyed on (data, index): its `extra_info.index` overlaps BIRD's.
+
+| 5 samples under gym v1 | Questions | Share | Pilot | Both (6,557) | BIRD screen |
+|---|---:|---:|---:|---:|---:|
+| All 5 exact right (1.0) | 4,306 | 69.9% | 68.2% | 4,579 (69.8%) | 48.5% |
+| All 5 score 0 | 216 | 3.5% | 4.2% | 233 (3.6%) | 16.8% |
+| All 5 tied at one partial score | 493 | 8.0% | 7.5% | 523 (8.0%) | 4.7% |
+| All 5 −1 | 0 | 0.0% | 0.0% | 0 | 0.0% |
+| **1–4 exact right** | **947** | 15.4% | 18.0% | 1,019 | 21.9% |
+| **0 exact right, differing partial credit** | **195** | 3.2% | 2.0% | 203 | 8.0% |
+| **Kept** | **1,142** | **18.5%** | **20.0%** | **1,222 (18.6%)** | **29.9%** |
+
+The kept share is inside the pilot's 95% interval (16.2–23.8%). Over all 30,785 attempts: answer correct 78.7% (pilot 79.0%), format OK 99.4%, 0.91 queries and 1.91 turns per attempt. Gym v1 outcomes: 24,217 exact, 4,653 near miss, 1,381 wrong rows, 326 no rows, 100 SQL error, 60 no answer, 48 bad format; mean reward +0.834. 5 attempts hit a SQL timeout.
+
+The SkyRL replay differs from the recorded reward 0 times. There are 2 observation mismatches, both on one question (`spider-train-3662`, samples 0 and 3). Both ran the same single query and score the same on replay, so the likely cause is row order or padding differing between SQLite builds; the BIRD screen had 4–43 per shard. No gym, prompt or database problem.
+
+**Time and cost.** Each shard (about 7,700 attempts) took 107–112 min with 32 in flight (0.8–1.0 s each), plus 4–11 min of setup. Pod 3's model download was throttled by Hugging Face. 475.8 pod-minutes at $0.89/h is $7.06; the balance fell $7.08. Secure RTX 4090s were scarce, and 8 creates were refused for capacity before all 4 pods came up. Each run log ends with an `EXIT` line, and the wait loop watched for that line, so no pod idled more than about 2 minutes after its eval.
+
+**Option B's training file.** `scripts/train/merge_train_sets.py` merges `train_minus_heldout_dbs.parquet` (2,283 BIRD questions, 58 databases) with the 80 + 1,142 kept Spider questions (135 databases) into `~/data/bird_train/train_bird_spider.parquet`: 3,505 rows, sha256 `f36f033c…`. No row is on a held-out or BIRD dev database, and no (data, index) pair repeats. In 70 steps of 64 questions, each is seen about 1.28 times.
+
 ## P2 Spider pilot screen: base Qwen3-4B on 400 Spider train questions, 5 samples each
 
 _Run 2026-12-15 on RunPod: one RTX 4090 pod (secure cloud, $0.89/h, `dbscout-spider-pilot`, id `vd8757641ydvnd`), 13:15–14:22 UTC, 66 min, $0.98, then terminated. Commit `a96a6d4`, clean in the manifest. Run folder: `runs/spider-pilot-screen-20261215/` (gitignored). Kept questions: `~/data/spider/spider_pilot400_learnable.parquet` (80 rows, sha256 `c18ecb5c…`)._
