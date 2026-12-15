@@ -1,5 +1,56 @@
 # Results
 
+## P2 eighth launch (option B): Qwen3-4B on BIRD plus Spider, checked on held-out databases: BIRD dev 60.6%
+
+_Run 2026-12-15/16 on RunPod pod `ckmi3xzcxdteu6` (`dbscout-run8b`, 8× H100 SXM, secure cloud, US-GA-2, $35.12/h), 19:36:48–23:20:18 UTC (12:36–4:20 am PKT): 223.5 min, $130.82. Setup 19:37–19:43 (`pod_setup.sh` 5 min), training 19:43:46–23:09:32 (step-0 eval, 70 steps, 8 evals), BIRD dev scoring 23:09:49–23:18:56, then copy-back and terminate. Nine creates were refused for capacity between 19:25 and 19:36. Commit `1957651`, clean in both manifests. Run folder: `runs/qwen3-4b-heldout-db-run8b-20261216/` (gitignored); the model export and the batch dumps were not kept._
+
+Runs 4–7 trained on BIRD train only and never moved BIRD dev (58.0–58.6% against the base model's 58.5%). Run 7's held-back questions rose, but they came from training databases. This run tests one new lever, more databases: BIRD train's questions from 58 databases plus the Spider questions the screens kept, from 135 more. Its mid-run check holds out 10 whole BIRD train databases, so it asks the question BIRD dev asks ([plan](../runs/heldout-db-plan-20261215/plan.md), option B).
+
+Run 7's recipe (gym v1, base `Qwen/Qwen3-4B@1cfa9a72`, conversation layout, batch 64, 5 samples, lr 1e-6, KL off, 6 turns, temperature 0.6, top-p 0.95, 3,000 tokens per turn, `logprobs=null`, exports every 10, held-back eval of 5 samples every 10 steps and before training), with three changes: the training file is `train_bird_spider.parquet` (3,505 questions: 2,283 BIRD + 1,222 Spider, [above](#p2-spider-full-screen-base-qwen3-4b-on-the-other-6157-spider-train-questions-5-samples-each)), the eval set is `heldout_dbs.parquet` (204 questions on 10 held-out BIRD databases), and 70 steps (54 per pass, 2 epochs):
+
+```
+GYM=dbscout TRAIN_SET=bird MAX_STEPS=70 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_bird_spider.parquet \
+VAL_FILE=$DBSCOUT_DATA/bird_train/heldout_dbs.parquet scripts/train/qwen3_4b_small.sh
+```
+
+`scripts/train/heldout_db_driver.sh` ran beside it and applied the stop rule: dH = H − H at step 0, paired by question, must be +2 points or more at step 20 and at step 30, or training stops with no BIRD dev score.
+
+**Result: BIRD dev 60.6%, just over the 60.5% bar.** The step-70 export answers 60.6% of BIRD dev right, against the base model's 58.5% and run 7's 58.6%. Paired by question that is +2.09 points (SE 0.85) over the base model, with 102 questions flipped wrong to right and 70 right to wrong. Run 7's same-database check rose as much and BIRD dev did not move; here both moved.
+
+| Split | Questions | Answer correct | SkyRL correct | Format OK | Avg tool calls | Invalid SQL |
+|---|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | **60.6%** (58.5% / 58.6%) | **60.4%** (58.0% / 57.6%) | **99.2%** (97.8% / 97.6%) | 1.26 (1.24 / 1.21) | 6.0% (5.9% / 6.3%) |
+| Simple | 925 | 67.9% (66.3% / 67.1%) | 67.8% | 99.8% | 1.18 | 3.9% |
+| Moderate | 464 | 50.6% (49.6% / 47.4%) | 50.4% | 99.1% | 1.34 | 7.7% |
+| Challenging | 145 | 45.5% (37.2% / 40.0%) | 44.8% | 95.2% | 1.49 | 11.1% |
+
+In brackets: base model ([conversation-layout baseline](#p0-baseline-conversation-layout-base-qwen3-4b-on-bird-dev)) / seventh launch. Scored with `scripts/train/score_bird_dev.sh` and the baseline's settings (5 turns); the manifest differs from the baseline's only in model, GPUs and commit. Flips against the base model: simple +51 −36, moderate +32 −27, challenging +19 −7. Against run 7: +92 −62 (+1.96 points, SE 0.81). Turns per question 2.26; 98.7% of questions run at least one query. Scores: 926 questions scored 1.0, 595 scored 0.0, 13 scored −1.0 (base: 890 / 611 / 33). 2 transcripts contain a SQL timeout.
+
+**Held-out databases H** (204 questions × 5 samples, gym v1):
+
+| After step | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| H | 52.1% | 54.6% | 58.0% | 56.6% | 56.5% | 57.7% | 57.6% | 58.7% |
+| dH (SE) | | +2.55 (1.38) | **+5.98 (1.41)** | **+4.51 (1.49)** | +4.41 (1.51) | +5.69 (1.46) | +5.59 (1.48) | **+6.67 (1.50)** |
+
+Step-0 check: H = 52.1% against the screen's 50.3% on the same 204 questions (+1.8 points, under the 5-point flag). Both looks were up (dH20 = +5.98, dH30 = +4.51), so training went on to 70. dH70 = +6.67 was still up, so the driver scored the step-70 export rather than step 30's.
+
+**Practice exact rate T** (the share of each step's 320 samples scoring 1.0; `repeat_report.py`) rose, unlike runs 6 and 7:
+
+| Steps | 1–10 | 11–20 | 21–30 | 31–40 | 41–50 | 51–60 | 61–70 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Mean T | 44.1% | 46.1% | 49.7% | 52.1% | 49.4% | 52.6% | 54.3% |
+| Tied groups | 33.4% | 34.4% | 39.4% | 40.2% | 43.0% | 48.1% | 47.0% |
+
+Steps 55–70 are the second pass, so part of the late rise is questions seen before. Tied groups climbed from 33% to 47% as more groups went all-right.
+
+**Step time** about 137 s (as run 7); each held-out eval took about 228 s (run 7: 139–174 s on 200 questions); 10 steps with their eval, checkpoint and export took about 27 min. The disk peaked at about 58% of 350 GB.
+
+**Cost.** This pod: $130.82 (223.5 min). With the Spider screens (B1 $0.98, B2 $7.06), option B cost $138.86 of GPU. The self-delete deadline was first 239 min after creation (the $140 cap), then 00:07:17 UTC once Rafey approved 30 more minutes; the run finished 47 minutes before it. The balance fell from $153.05 to $24.58 over the run.
+
+**What it shows, and what it doesn't.** One BIRD dev score, 1.6 SE (unpaired) or 2.5 SE (paired) above the base model, and 0.1 point over the bar set in advance. It is the first run whose held-out check and BIRD dev moved together, and the only change from run 7's recipe family is more databases (and more questions). It is one run with one seed; repeating it, or scoring the step-30 export too, would tell how much of the +2.1 is noise.
+
 ## P2 Spider full screen: base Qwen3-4B on the other 6,157 Spider train questions, 5 samples each
 
 _Run 2026-12-15 on RunPod: four RTX 4090 pods (secure cloud, $0.89/h each, `dbscout-spider-b2-0` to `-3`, ids `20fhb1i1358oum`, `8yw5xbc8bcjor8`, `s292vh3d10d1hb`, `inxeblkj5tn1um`), 17:10–19:20 UTC, 475.8 pod-minutes, $7.06, each terminated once its run folder was copied back. Commit `055c914`, clean in every manifest. Run folder: `runs/spider-full-screen-20261215/` (gitignored). Kept questions: `~/data/spider/spider_rest6157_learnable.parquet` (1,142 rows, sha256 `e2ecf3ec…`)._
