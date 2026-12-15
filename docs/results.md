@@ -1,5 +1,80 @@
 # Results
 
+## P2 sixth launch: Qwen3-4B after 30 GRPO steps with gym v1 on the learnable BIRD questions
+
+_Run 2026-12-15 on RunPod pod `6vjxahajonm8r9` (8× H100 SXM, secure cloud, AP-IN-2, $35.12/h), 00:15:24–02:05 UTC: 110 min; the balance fell $61.82. Setup 00:18–00:26 (`pod_setup.sh` 7 min, then a fix to its last check; below). The first training attempt crashed in the step-0 eval and was relaunched at 00:34 (below), training ran 00:34–01:55 (80 min), BIRD dev scoring 9 min. Commit `1445619`, clean in both manifests. Run folder: `runs/qwen3-4b-learnable-run6-20261215/` (gitignored); the model export and the batch dumps were not kept._
+
+Launch 5's recipe (base `Qwen/Qwen3-4B@1cfa9a72`, conversation layout, batch 64, 5 samples per prompt, `logprobs=null`, batch dumps on, Spider-dev eval before training), with two changes: the reward is gym v1's (`GYM=dbscout`, [docs/gym-v1.md](gym-v1.md)), and the training file is the 2,487 questions the [question screen](#p2-question-screen-base-qwen3-4b-on-all-of-bird-train-5-samples-each) kept. Planned: up to 80 steps, exports and Spider-dev evals every 10, with a stop check at step 30:
+
+```
+GYM=dbscout TRAIN_SET=bird MAX_STEPS=80 EVAL_INTERVAL=10 KEEP_EXPORTS=30 \
+BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_learnable.parquet scripts/train/qwen3_4b_small.sh
+```
+
+**Result: no gain, stopped at step 30.** The practice exact-answer rate did not rise (D = −1.16 points), so the stop rule ended training at step 30. The step-30 export answers 58.2% of BIRD dev right against the base model's 58.5% and launch 5's 58.0%, short of the ~61% bar. On the same questions, 86 flipped from wrong to right and 90 from right to wrong (against launch 5: 76 and 73).
+
+| Split | Questions | Answer correct | SkyRL correct | SkyRL mean score | Format OK | Avg tool calls | Invalid SQL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | **58.2%** (58.5% / 58.0%) | **57.5%** (58.0% / 57.6%) | +0.552 (+0.559 / +0.560) | **97.7%** (97.8% / 98.4%) | 1.32 (1.24 / 1.12) | 6.5% (5.9% / 6.7%) |
+| Simple | 925 | 65.8% (66.3% / 65.9%) | 65.1% (65.6% / 65.5%) | +0.631 | 98.1% (98.3% / 98.8%) | 1.23 | 4.0% |
+| Moderate | 464 | 48.3% (49.6% / 47.4%) | 47.6% (49.4% / 47.2%) | +0.446 | 97.0% (97.8% / 98.3%) | 1.44 | 9.6% |
+| Challenging | 145 | 41.4% (37.2% / 41.4%) | 40.7% (37.2% / 40.0%) | +0.386 | 97.9% (95.2% / 96.6%) | 1.55 | 10.7% |
+
+In brackets: base model ([conversation-layout baseline](#p0-baseline-conversation-layout-base-qwen3-4b-on-bird-dev)) / fifth launch. Scored with `scripts/train/score_bird_dev.sh` and the baseline's settings (5 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn); the manifest differs from the baseline's only in model, GPUs and commit. Flips against the base model by difficulty: simple +41 −45, moderate +30 −36, challenging +15 −9. Turns per question: 2.32 (2.24 / 2.12). 98.2% of questions run at least one query (89.4% / 88.3%): the one behavior that changed. Scores: 882 questions scored 1.0, 617 scored 0.0 and 35 scored −1.0; 15 never give a `<solution>` (18 / 10). 8 transcripts contain a SQL timeout (4 / 5).
+
+**Screening removed most tied groups, but the exact-answer rate stayed flat.** Per step, from the rewards the trainer saved beside each batch dump (`scripts/train/step_report.py`): the share of the 320 samples scoring 1.0, and the share of the 64 groups whose 5 rewards are all equal. Tied groups averaged 33.0% (22–41% per step) against launch 5's 74.8%, so each step learned from about 43 prompts instead of 16. 20% of samples got partial credit (1,915 of 9,600) and 3.8% scored −1 (368).
+
+| Step | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Exact | 47.5% | 46.6% | 47.8% | 50.6% | 47.2% | 46.3% | 42.2% | 43.8% | 42.5% | 40.0% |
+| Tied groups | 37.5% | 29.7% | 32.8% | 37.5% | 32.8% | 39.1% | 25.0% | 28.1% | 34.4% | 37.5% |
+| **Step** | **11** | **12** | **13** | **14** | **15** | **16** | **17** | **18** | **19** | **20** |
+| Exact | 45.0% | 39.7% | 48.4% | 40.9% | 43.4% | 48.8% | 40.3% | 47.5% | 44.1% | 45.9% |
+| Tied groups | 25.0% | 35.9% | 35.9% | 37.5% | 26.6% | 28.1% | 40.6% | 21.9% | 26.6% | 32.8% |
+| **Step** | **21** | **22** | **23** | **24** | **25** | **26** | **27** | **28** | **29** | **30** |
+| Exact | 43.1% | 50.6% | 45.0% | 44.4% | 45.3% | 42.2% | 51.2% | 35.9% | 41.3% | 43.8% |
+| Tied groups | 37.5% | 37.5% | 32.8% | 39.1% | 32.8% | 32.8% | 34.4% | 34.4% | 29.7% | 32.8% |
+
+Mean exact rate: 45.4% over steps 1–10, 44.4% over 11–20, 44.3% over 21–30. The screen measured 41.0% exact on these questions with the base model (6 turns, same sampling), a little below the first steps of training (45.4%).
+
+**Stop rule** (`dbscout.gym.stop_rule`): D = mean exact rate of steps 21–30 minus steps 1–10 = −1.16 points. Measured noise: the per-step rate's standard deviation over steps 1–10 is 3.22 points, and D's standard error is 1.73 points. D ≤ 0, so training stopped at step 30, after the step-30 export and Spider-dev eval. The step-5 projection had put step 80 plus scoring past the 3 h 45 min limit (about 04:10 against 04:00), so the plan was to stop at step 70 at the latest.
+
+**Spider dev (the in-training eval, 1,034 questions) stayed flat, under gym v1's scores.** These numbers are not comparable with launch 5's, which used skyrl-gym's.
+
+| After step | 0 | 10 | 20 | 30 |
+|---|---:|---:|---:|---:|
+| Share scoring 1.0 | 74.0% | 73.9% | 73.6% | 74.9% |
+| Mean score | +0.790 | +0.785 | +0.787 | +0.795 |
+| Ran a query | 775 (75.0%) | 877 (84.8%) | 958 (92.6%) | 951 (92.0%) |
+
+**Step time** was 137 s on average (median 136 s; 134 s on the steps without a save), against launch 5's 113 s without an eval. Generation took most of the extra time (49–118 s per step, 72 s on average), as the model ran more queries. Each Spider-dev eval took 110–119 s; a checkpoint and export 31 s.
+
+**Two fixes before step 1.** Gym v1 had never run on a training pod. (1) `pod_setup.sh`'s BIRD train check pinned the SHA-256 of `train_filtered.parquet` and refused the new file; it now accepts both known files (`b86b1da`). (2) The step-0 eval crashed: after each rollout skyrl-gym calls `aggregate_metrics` on the registered entry point, and a `functools.partial` has none. Gym v1 is now registered through `EnvEntryPoint`, which has it, with a test (`1445619`). The crashed attempt's logs are in the run folder's `attempt1/`. After step 1 the batch dump was checked (`scripts/train/check_dump_rewards.py`): 63 of 320 rewards were partial (0.027 to 0.5) and none of the 11 −1 rewards came from a missing `<think>`. 10 had no `<solution>`; 1 wrote a literal `<solution>` inside its thinking, which gym v1 counts as a second tag.
+
+## P2 question screen: base Qwen3-4B on all of BIRD train, 5 samples each
+
+_Run 2026-12-14/15 on RunPod: 7 RTX 4090 pods (secure cloud, $0.89/h each, names `dbscout-screen-*`), 20:11–00:07 UTC; the balance fell $20.23. An eighth pod was terminated before setup because it downloaded at 194 bytes/s. Commit `b60e59a`, clean in every manifest. Run folder: `runs/bird-train-screen-20261215/` (gitignored). Output: `~/data/bird_train/train_learnable.parquet` (2,487 rows, the 13 columns of `train_filtered.parquet`, sha256 `edc5771b…`)._
+
+Launch 5 learned nothing from about three quarters of its GRPO groups because all 5 samples of a prompt got the same score. This screen runs the base model on every training question first, so that training sees only the questions whose 5 samples score differently under gym v1.
+
+The pool is the 8,318 questions of `train_filtered.parquet` that fit SkyRL's 6,000-token prompt limit. `scripts/train/shard_questions.py` split it round-robin into 24 shards of 346–347 questions. Each pod ran `scripts/train/screen_pod.sh`, which took shards from a queue and ran `dbscout eval --engine vllm --questions shard-k.parquet --samples 5` with the GPU check's settings (conversation layout, 6 turns, temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn, 32 in flight). A shard's manifest differs from the GPU check's only in commit, question file and its hash. `scripts/train/merge_shards.py` checked that the 24 manifests agree and that every question has exactly 5 episodes (41,590 in all); `scripts/train/score_groups.py` rescored every episode with gym v1 on the Mac, and `scripts/train/select_learnable.py` kept the questions whose 5 gym v1 rewards are not all equal. Rerun on the GPU check's 1,000 episodes, the pipeline reproduces that check's counts exactly (106 / 31 / 18 / 45).
+
+| 5 samples under gym v1 | Questions | Share |
+|---|---:|---:|
+| All 5 exact right (1.0) | 4,035 | 48.5% |
+| All 5 score 0 | 1,401 | 16.8% |
+| All 5 tied at one partial score | 394 | 4.7% |
+| All 5 −1 (no or broken `<solution>`) | 1 | 0.0% |
+| **1–4 exact right** | **1,824** | 21.9% |
+| **0 exact right, differing partial credit** | **663** | 8.0% |
+| **Kept** | **2,487** | **29.9%** |
+
+The 200-question GPU check predicted 22.5% kept; the full pool gives 29.9%. Under skyrl-gym's scores the same samples tie more often: 3,879 questions all right, 2,097 all wrong and only 2,341 mixed (28.1%). Gym v1 untied 373 of the 2,097 skyrl-gym all-wrong questions through partial credit.
+
+Over all 41,590 attempts: answer correct 60.6%, skyrl-gym 1.0 60.1%, format OK 97.6%, 1.32 queries and 2.32 turns per attempt. Gym v1 outcomes: 25,276 exact, 4,583 near miss, 9,012 wrong rows, 991 no rows, 995 SQL error, 610 no answer, 112 bad format, 11 where the correct SQL itself fails; mean reward +0.616.
+
+**Time and cost.** About 1.4–2.0 s per attempt per pod with 32 in flight; a shard of 1,735 attempts took 47–61 min. Setup took 6–7 min per pod from the start of `screen_pod.sh` to the first shard (dependencies, BIRD train's databases from `data.zip`, the model, vLLM start). Four pods screened 3 shards and three pods 4; the last pod finished at 00:06 UTC. The projection after the first shard's first 15 minutes was $20–21; the bill was $20.23.
+
 ## P2 fifth launch: Qwen3-4B after 30 GRPO steps on BIRD train
 
 _Run 2026-12-14 on RunPod pod `cxoujzua7sk59a` (8× H100 SXM, secure cloud, AP-IN-1, $35.12/h), 14:17:15–16:01:21 UTC: 104 min; the balance fell $60.72. Setup 14 min (pod_setup.sh 11 min, including the 22.2 GB `data.zip` and unzipping BIRD train's 32.4 GB of databases in 2.5 min), training 78 min, BIRD dev scoring 10 min. Commit `906c4e8`, clean in both manifests. Run folder: `runs/qwen3-4b-small-run5-bird-20261214/` (gitignored); the model export and the batch dumps were not kept._
