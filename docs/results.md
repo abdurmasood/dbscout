@@ -1,5 +1,56 @@
 # Results
 
+## Behaviour check: what RL changed in how the model answers
+
+_Run 2026-12-17 on the Mac, $0: it reads the saved BIRD dev episodes of three runs and runs no model or SQL. Script: [`scripts/eval/rl_behaviours.py`](../scripts/eval/rl_behaviours.py). Output folder: `runs/rl-behaviours-20261217/` (gitignored)._
+
+```sh
+uv run python scripts/eval/rl_behaviours.py --out runs/rl-behaviours-20261217 \
+    base=runs/qwen3-4b-bird-dev-vllm-multiturn \
+    saved=runs/qwen3-4b-heldout-db-run9-20261216/qwen3-4b-heldout-db-run9-step70-bird-dev \
+    seed42=runs/qwen3-4b-heldout-db-run8b-20261216/qwen3-4b-heldout-db-run8b-step70-bird-dev
+```
+
+The runs: the base model ([conversation-layout baseline](#p0-baseline-conversation-layout-base-qwen3-4b-on-bird-dev)), run 9 (the saved model, seed 9) and run 8b (the same training, seed 42). The script first checks that each run's episodes give its headline above (answer correct, share running at least one query, count scored −1) and stops if not; all three match.
+
+**Result: RL changed one thing. The model now runs a query and submits the query that returned rows.** Final answers that were never run fell from 22.1% to 10.3%, and questions with no query fell from 10.9% to 1.1%, by about the same amount in both seeds. Fixing after an SQL error and retrying after zero rows did not measurably change.
+
+| Measure | Base | Run 9 (saved) | Run 8b | Run 9 change, points (SE) |
+|---|---:|---:|---:|---:|
+| Final SQL = a query it ran that returned rows (of answers) | 75.9% (1,151/1,516) | 86.2% (1,317/1,527) | 86.6% (1,321/1,525) | +10.3 (1.4) |
+| Final SQL = a query that ran but gave only 0 rows or an error | 2.0% (30) | 3.4% (52) | 2.5% (38) | +1.4 (0.6) |
+| Final SQL never run before | 22.1% (335) | 10.3% (158) | 10.9% (166) | −11.8 (1.3) |
+| No query run (of 1,534 questions) | 10.9% (167) | 1.1% (17) | 1.4% (22) | −9.8 (0.8) |
+| One query | 72.2% (1,107) | 84.7% (1,299) | 83.4% (1,279) | +12.5 (1.3) |
+| Three or more queries | 6.4% (98) | 4.8% (74) | 4.5% (69) | −1.6 (0.7) |
+| Hit an SQL error while exploring | 6.2% (95) | 6.5% (100) | 6.7% (103) | +0.3 (0.7) |
+| of those, the next query ran without error | 88.4% (84/95) | 81.0% (81/100) | 91.3% (94/103) | −7.4 (5.1) |
+| Got zero rows while exploring | 4.6% (70) | 4.4% (68) | 4.9% (75) | −0.1 (0.4) |
+| of those, it ran another query | 61.4% (43/70) | 60.3% (41/68) | 76.0% (57/75) | −1.1 (8.3) |
+| Accuracy when the final SQL returned rows while exploring | 63.5% (731/1,151) | 63.8% (840/1,317) | 64.0% (846/1,321) | +0.3 (1.9) |
+
+Run 8b's changes are close to run 9's: +10.7 (1.4) for final SQL that returned rows, −11.2 (1.3) never run, −9.5 (0.8) no query, +11.2 (1.2) one query, −1.9 (0.7) three or more. The error and zero-row rows rest on 68 to 103 episodes, so their SE is 4 to 8 points and only a change of about 9 to 17 points would show. The full table, with accuracy per group, is the script's `behaviours.md`.
+
+**Where the gain comes from.** Accuracy inside each group did not move; more answers fell in the better group. On the 335 questions where the base model's final SQL was never run, run 9 answered 274 with a query that had returned rows, and on those it is right 154 times against the base model's 141.
+
+**Example, `bird-dev-1188`.** Both models ran the same two queries: the first failed (`no such function: YEAR`), the second used `strftime('%Y', Birthday)` and returned 9 IDs. The base model then submitted an edited, never-run query (`SELECT COUNT(*), ID …`) and was wrong. Run 9 submitted the query it had run and was right.
+
+**Definitions.**
+
+- Episodes are split into turns and results with `dbscout.gym.replay.split_transcript`. The split's turns, results and errors equal each record's `turns`, `tool_calls` and `sql_errors` in all 4,602 episodes; the script stops otherwise.
+- An exploring query is a turn whose result is a query result (the turn's first `<sql>` block). Turns that got skyrl-gym's "Your previous action is invalid" hint are not counted.
+- A result is an error if it starts `Error executing SQL` or `SQL Timeout`, zero rows if it is pandas' empty DataFrame, and rows otherwise.
+- The final SQL matches an exploring query after lowercasing, collapsing whitespace and dropping trailing semicolons. "Of answers" counts episodes with a final `<solution>`: 1,516, 1,527 and 1,525.
+- SE is paired by question when the measure covers all 1,534 questions, and a two-proportion SE otherwise. A behaviour counts as trained in when the change is over 2 SE and run 8b's change has the same sign.
+
+**Limits.**
+
+- The episodes record the final SQL's own result only when the model had already run that exact SQL. For final SQL that was never run, they do not say whether it errors or returns rows.
+- Lowercasing also folds string literals, so two queries that differ only in a literal's case count as the same.
+- In 4 base and 2 run 9 episodes the model wrote `<solution>` in its thinking, so the recorded final SQL is that text. All are scored −1; they count as never run.
+- Two small rows also pass the 2 SE rule but are not counted as behaviours: final SQL that ran but gave only 0 rows or an error (+1.4, SE 0.6; run 8b +0.5, SE 0.5), and final SQL known to error (2 to 10 answers; run 8b 2 to 3, too few for the SE to mean much). Both follow from the main change: the model now submits queries it ran, so a few more of those are failed ones.
+- One sample per question, BIRD dev only.
+
 ## P2 ninth launch: run 8b again with a new seed (run 9): BIRD dev 60.3%
 
 _Run 2026-12-16 on RunPod pod `t8a67prosbg8hl` (`dbscout-run9`, 8× H100 SXM, secure cloud, AP-IN-2, $35.12/h), 07:49:00–12:15:14 UTC (12:49–5:15 pm PKT): 266.2 min, $155.83. Created on the first try. Commit `da0e19b`, clean. Run folder: `runs/qwen3-4b-heldout-db-run9-20261216/` (gitignored). **The trained models were kept** (not uploaded anywhere): `~/data/models/qwen3-4b-heldout-db-run9-step70/` (the one scored on BIRD dev) and `~/data/models/qwen3-4b-heldout-db-run9-step20/`; each file's SHA-256 was checked against the pod's before the pod was terminated._
