@@ -1,5 +1,68 @@
 # Results
 
+## P2 ninth launch: run 8b again with a new seed (run 9): BIRD dev 60.3%
+
+_Run 2026-12-16 on RunPod pod `t8a67prosbg8hl` (`dbscout-run9`, 8× H100 SXM, secure cloud, AP-IN-2, $35.12/h), 07:49:00–12:15:14 UTC (12:49–5:15 pm PKT): 266.2 min, $155.83. Created on the first try. Commit `da0e19b`, clean. Run folder: `runs/qwen3-4b-heldout-db-run9-20261216/` (gitignored). **The trained models were kept** (not uploaded anywhere): `~/data/models/qwen3-4b-heldout-db-run9-step70/` (the one scored on BIRD dev) and `~/data/models/qwen3-4b-heldout-db-run9-step20/`; each file's SHA-256 was checked against the pod's before the pod was terminated._
+
+This repeats [run 8b](#p2-eighth-launch-option-b-qwen3-4b-on-bird-plus-spider-checked-on-held-out-databases-bird-dev-606) to see whether its BIRD dev gain (+2.09 over the base model, SE 0.85) is real. The recipe is run 8b's, with one change: the seed.
+
+- **Seed.** SkyRL v0.3.0 has one seed, `trainer.seed`. It seeds the train data order (`build_dataloader`'s `torch.Generator`), the vLLM engines (`seed=cfg.trainer.seed`) and `random`/`numpy`/`torch` on the trainers. There is no random init: training starts from the pretrained weights, with no LoRA. **Run 8b used the default, 42; run 9 used 9**, so all three changed. The data split, `heldout_dbs.parquet` and BIRD dev scoring are unchanged (`score_bird_dev.sh` sets no seed, as for the base model and run 8b). The data SHA-256s match run 8b's (`f36f033c…`, `d288ab9b…`).
+- **Command.** Run 8b's command with `trainer.seed=9` appended. The Mac dry run's composed command differs from run 8b's only in that line.
+
+**The run went in three legs, by Rafey's decisions.** The stop rule set in advance would have ended it at round 20:
+
+| Leg | UTC | What happened |
+|---|---|---|
+| 1 | 07:59:07–08:55:23 | Step-0 eval, steps 1–20. **dH20 = +0.39** (SE 1.71) < +2: the driver stopped training; BIRD dev not scored. The step-20 export was copied to the Mac (verified 09:43) |
+| 2 | 09:18:04–09:46:43 | Rafey: resume to the round-30 look. Resumed from the step-20 checkpoint (`resume_mode=latest`, `trainer.eval_before_train=false`, seed 9). **dH30 = +1.96** (SE 1.67), 0.04 under the bar: stopped |
+| 3 | 09:53:23–11:29:21 | Rafey: continue to 70 with no further check, then score BIRD dev. Resumed from the step-30 checkpoint; `scripts/train/heldout_db_driver.sh` was run as copies with the round-20 (leg 2) or both checks (leg 3) removed |
+| Score | 11:29:37–11:39:06 | Step-70 export on BIRD dev |
+
+Each resume reloaded the trainer, data-loader and policy state (`Resuming from global_step: 20` / `30`), so the data order continued where it stopped. The vLLM engines restarted with seed 9 at each resume, so sampling after steps 20 and 30 is not the single random stream an unbroken run would draw.
+
+**Result: BIRD dev 60.3%, against run 8b's 60.6% and the base model's 58.5%.** The step-70 export answers 60.3% of BIRD dev right. Paired by question, that is **+1.83 points over the base model (SE 0.82)**, with 93 questions flipped wrong to right and 65 right to wrong. **Against run 8b it is −0.26 (SE 0.77)**: +68 −72, the same within noise. Averaging the two runs per question gives +1.96 over the base model (SE 0.74). 857 questions are right in both runs, and 997 in at least one.
+
+| Split | Questions | Answer correct | SkyRL correct | Format OK | Avg tool calls | Invalid SQL |
+|---|---:|---:|---:|---:|---:|---:|
+| **Overall** | 1,534 | **60.3%** (58.5% / 60.6%) | **60.0%** (58.0% / 60.4%) | **99.1%** (97.8% / 99.2%) | 1.27 (1.24 / 1.26) | 5.8% (5.9% / 6.0%) |
+| Simple | 925 | 68.3% (66.3% / 67.9%) | 67.9% | 99.4% | 1.17 | 4.3% |
+| Moderate | 464 | 49.8% (49.6% / 50.6%) | 49.6% | 99.4% | 1.36 | 8.1% |
+| Challenging | 145 | 42.8% (37.2% / 45.5%) | 42.8% | 96.6% | 1.56 | 6.6% |
+
+In brackets: base model / run 8b. Scored with `scripts/train/score_bird_dev.sh` and the baseline's settings. The scoring manifest differs from run 8b's only in commit and model (its `model_sha256` for `model.safetensors` is `7f1de293…`, the same as the copy on the Mac). Flips against the base model: simple +51 −32, moderate +27 −26, challenging +15 −7. Against run 8b: simple +39 −35, moderate +22 −26, challenging +7 −11. Turns per question 2.27; 99.0% of questions run at least one query. Scores: 920 questions scored 1.0, 600 scored 0.0, 14 scored −1.0 (run 8b: 926 / 595 / 13). 10 transcripts contain a SQL timeout.
+
+**Held-out databases H** (204 questions × 5 samples, gym v1), run 9 and run 8b:
+
+| After step | 0 | 10 | 20 | 30 | 40 | 50 | 60 | 70 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| H, run 9 | 54.1% | 53.3% | 54.5% | 56.1% | 57.2% | 58.7% | 59.2% | 58.9% |
+| dH (SE), run 9 | | −0.78 (1.50) | **+0.39 (1.71)** | **+1.96 (1.67)** | +3.04 (1.53) | +4.61 (1.69) | +5.10 (1.64) | **+4.80 (1.64)** |
+| dH, run 8b | | +2.55 | **+5.98** | **+4.51** | +4.41 | +5.69 | +5.59 | **+6.67** |
+
+Step-0 check: H = 54.1% against the screen's 50.3% (+3.8, under the 5-point flag). Run 8b measured the same base model at 52.1% with seed 42, so the eval's sampling alone moves H by 2 points. Run 9's held-out gain came later than run 8b's: flat to step 20, then up to about +5 by steps 50–70, where run 8b already was at step 20.
+
+**Practice exact rate T** (`repeat_report.py`) rose as in run 8b:
+
+| Steps | 1–10 | 11–20 | 21–30 | 31–40 | 41–50 | 51–60 | 61–70 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Mean T | 45.5% | 47.1% | 53.1% | 49.2% | 52.8% | 53.2% | 57.6% |
+| Tied groups | 30.3% | 32.7% | 38.8% | 44.1% | 43.0% | 47.2% | 46.6% |
+
+**Step time** 115–123 s on average per leg (run 8b: about 137 s); each held-out eval took 204–216 s. `pod_setup.sh` took 9.5 min (run 8b: 5). Each resume took about 3.7 min from launch to the loaded checkpoint. The disk peaked at about 68% of 350 GB (the ckpt plus up to four exports, step 54 being the epoch end).
+
+**Keeping the model.** Each export is one 17.6 GB fp32 `model.safetensors`. The copy-back speed is set by the Mac's downlink: about 6 MB/s, the same from the pod as from Hugging Face's CDN, and parallel streams do not help. zstd shrinks the file only 9%. So each copy took about 47 min, not the 10 planned. `fetch_model.sh` (in the run folder's `pod/`) copies 1 GiB byte ranges with retries and resume, hashes on the pod meanwhile, and checks every file's SHA-256 on the Mac. It was tested on the pod with a planted bad range and an interrupted copy.
+
+| Model on the Mac | Copied (UTC) | `model.safetensors` SHA-256 | SHA-256 of the 6-file list |
+|---|---|---|---|
+| `~/data/models/qwen3-4b-heldout-db-run9-step70/` (BIRD dev 60.3%) | 11:26:07–12:14:52 (2,877 s) | `7f1de293ce4207218ead2f78b8ccf49ffcfc72900d0ffb35eec64cbc3639296b` | `07a54cc2eeec38261966a01f5fef077174456588762e6930fbed7524a43928ba` |
+| `~/data/models/qwen3-4b-heldout-db-run9-step20/` | 08:56–09:43 (2,788 s) | `ddeeebc2fbd88b48c5ca886e15bf9165a3a4647f6e64132de0df1bf5e9372499` | `33160c1669ec1aa047bf46139123e14a6f7fe9c46adb256f2855e124aa406c82` |
+
+The per-file lists sit beside each folder (`<name>.sha256`). The step-70 copy started as soon as SkyRL had written that export, so it overlapped the step-70 eval and the BIRD dev scoring; the pod then sat 36 min only for the copy (about $21).
+
+**Cost.** This pod: $155.83 (266.2 min), including about 29 min held between legs while Rafey decided, with the step-20 copy running. The balance fell from $221.99 to $68.50. Self-delete deadline: 270 min after creation (12:19:00 UTC), moved to 13:19:00 UTC with Rafey's approval when the copy speed was measured; the pod was terminated 64 min before it.
+
+**What it shows.** The BIRD dev gain repeated: +1.83 (SE 0.82) with a new seed, against run 8b's +2.09 (SE 0.85). The two runs agree (−0.26, SE 0.77) and together give +1.96 (SE 0.74) over the base model, about 2.6 SE. Run 9 lands 0.2 points under the 60.5% bar on its own. The stop rule set in advance (+2 at rounds 20 and 30) would have stopped this run at round 20 with no BIRD dev score. Here the held-out gain came between steps 30 and 50, so the round-20/30 looks are too early and too noisy (SE about 1.6) to judge a run by. Run 9 trained in three legs from checkpoints, not in one unbroken run.
+
 ## P2 eighth launch (option B): Qwen3-4B on BIRD plus Spider, checked on held-out databases: BIRD dev 60.6%
 
 _Run 2026-12-15/16 on RunPod pod `ckmi3xzcxdteu6` (`dbscout-run8b`, 8× H100 SXM, secure cloud, US-GA-2, $35.12/h), 19:36:48–23:20:18 UTC (12:36–4:20 am PKT): 223.5 min, $130.82. Setup 19:37–19:43 (`pod_setup.sh` 5 min), training 19:43:46–23:09:32 (step-0 eval, 70 steps, 8 evals), BIRD dev scoring 23:09:49–23:18:56, then copy-back and terminate. Nine creates were refused for capacity between 19:25 and 19:36. Commit `1957651`, clean in both manifests. Run folder: `runs/qwen3-4b-heldout-db-run8b-20261216/` (gitignored); the model export and the batch dumps were not kept._
