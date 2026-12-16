@@ -80,7 +80,7 @@ Runs 8b and 9 changed one lever: training also on Spider (135 more databases). T
 
 This is the first check that moved together with BIRD dev. In run 9 the gain came later, between steps 30 and 50.
 
-**A caveat on the size of the gain.** With no training, a majority vote over 5 answers per question also gives 60.6% on BIRD dev (+2.15, SE 0.62; feat/cheap-checks branch, results.md "P2 cheap checks"). One trained sample matches five untrained ones. Greedy decoding of the untrained model gives 58.0%.
+**A caveat on the size of the gain.** With no training, a majority vote over 5 answers per question also gives 60.6% on BIRD dev (+2.15, SE 0.62; [results.md, "P2 cheap checks"](results.md#p2-cheap-checks-raising-bird-dev-without-training-majority-vote-greedy-a-prompt-line-smarter-picking)). One trained sample matches five untrained ones. Greedy decoding of the untrained model gives 58.0%.
 
 ## 5. How it compares to published work
 
