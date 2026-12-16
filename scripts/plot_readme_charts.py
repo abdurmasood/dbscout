@@ -1,4 +1,4 @@
-"""Draw the README's two results charts as SVGs in docs/img/.
+"""Draw the README's results chart as an SVG in docs/img/.
 
 Every number comes from docs/results.md; edit the constants below when a new run lands
 there, then rerun:
@@ -29,19 +29,6 @@ BASE_CORRECT = 897
 BIRD_TRAIN_ONLY_CORRECT = [890, 893, 899]
 SAVED_MODEL_CORRECT = 925
 REPEAT_OTHER_SEED_CORRECT = 929
-
-# The saved model's run (run 9 in results.md): held-out databases (%), 204 questions x 5
-# samples, after each training step.
-HELDOUT_BY_STEP = {
-    0: 54.1,
-    10: 53.3,
-    20: 54.5,
-    30: 56.1,
-    40: 57.2,
-    50: 58.7,
-    60: 59.2,
-    70: 58.9,
-}
 
 # One SVG must read on GitHub's light (#ffffff) and dark (#0d1117) pages: transparent
 # background, mid-grey ink and a blue that keeps 3:1 contrast on both.
@@ -112,48 +99,12 @@ def plot_bird_dev_by_training_data(path: Path) -> None:
     plt.close(figure)
 
 
-def plot_heldout_by_step(path: Path) -> None:
-    """The saved model's held-out score at each eval step, ends labeled."""
-    steps = list(HELDOUT_BY_STEP)
-    scores = list(HELDOUT_BY_STEP.values())
-    figure, axes = plt.subplots(figsize=(9.0, 2.6))
-    axes.plot(steps, scores, color=ACCENT, linewidth=2, marker="o", markersize=5)
-    for step, score in ((steps[0], scores[0]), (steps[-1], scores[-1])):
-        axes.annotate(
-            f"{score:.1f}%",
-            (step, score),
-            textcoords="offset points",
-            xytext=(0, 8),
-            ha="center",
-            color=INK,
-            fontsize=FONT_SIZE,
-        )
-
-    axes.set_title(
-        "Saved model's score on 10 databases never seen in training",
-        color=INK,
-        fontsize=FONT_SIZE,
-        loc="left",
-    )
-    axes.set_xticks(steps)
-    axes.set_xlim(-4, 74)
-    axes.set_ylim(50, 61)
-    axes.set_xlabel("Training step", fontsize=FONT_SIZE)
-    axes.set_ylabel("Answered right (%)", fontsize=FONT_SIZE)
-    axes.grid(axis="y", color=INK, alpha=0.25, linewidth=0.6)
-    axes.set_axisbelow(True)
-    style_axes(axes)
-    figure.savefig(path, transparent=True, bbox_inches="tight", metadata={"Date": None})
-    plt.close(figure)
-
-
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     plt.rcParams["svg.hashsalt"] = (
         "dbscout"  # stable element ids, so reruns diff cleanly
     )
     plot_bird_dev_by_training_data(OUT_DIR / "bird_dev_by_training_data.svg")
-    plot_heldout_by_step(OUT_DIR / "heldout_saved_model_by_step.svg")
 
 
 if __name__ == "__main__":
