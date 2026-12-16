@@ -6,24 +6,24 @@ See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased bu
 
 ## Results
 
-Multi-turn RL (GRPO) on Qwen3-4B took BIRD dev from 58.5% to 60.6% in run 8b. That is one run with one seed; run 9 repeats it with a new seed and is pending.
+Multi-turn RL (GRPO) on Qwen3-4B took BIRD dev from 58.5% to 60.6% in run 8b and to 60.3% in run 9, the same recipe with a new seed. The gain held across both seeds: +2.09 (SE 0.85) and +1.83 (SE 0.82) points over the base model, paired by question, and +1.96 averaged (SE 0.74).
 
 ![BIRD dev answer accuracy by training run, against base Qwen3-4B at 58.5%](docs/img/bird_dev_by_run.svg)
 
-| BIRD dev | Questions | Base Qwen3-4B | Run 8b |
-|---|---:|---:|---:|
-| **Overall** | 1,534 | 58.5% | **60.6%** |
-| Simple | 925 | 66.3% | 67.9% |
-| Moderate | 464 | 49.6% | 50.6% |
-| Challenging | 145 | 37.2% | 45.5% |
+| BIRD dev | Questions | Base Qwen3-4B | Run 8b | Run 9 |
+|---|---:|---:|---:|---:|
+| **Overall** | 1,534 | 58.5% | **60.6%** | **60.3%** |
+| Simple | 925 | 66.3% | 67.9% | 68.3% |
+| Moderate | 464 | 49.6% | 50.6% | 49.8% |
+| Challenging | 145 | 37.2% | 45.5% | 42.8% |
 
-Run 8b's score on 204 questions from 10 BIRD train databases held out of training:
+Score on 204 questions from 10 BIRD train databases held out of training:
 
-![Run 8b's held-out-databases score by training step, 52.1% at step 0 to 58.7% at step 70](docs/img/heldout_by_step.svg)
+![Held-out-databases score by training step: run 8b 52.1% at step 0 to 58.7% at step 70, run 9 54.1% to 58.9%](docs/img/heldout_by_step.svg)
 
 - Training on BIRD train alone (runs 5–7) left BIRD dev at 58.0–58.6%. Run 7's held-back questions rose 4.5 points, but they came from its training databases.
-- Adding Spider's questions from 135 more databases (run 8b) raised BIRD dev 2.09 points over the base model, paired by question (SE 0.85).
-- Holding out whole databases predicted it: that check was up 5.98 points at step 20, and BIRD dev moved with it.
+- Adding Spider's questions from 135 more databases (runs 8b and 9) raised it. The two seeds differ by −0.26 points (SE 0.77), within noise.
+- The held-out databases rose with BIRD dev in both runs, but not at the same pace: run 8b was up 5.98 points by step 20, run 9 only 0.39 (4.80 by step 70). A check at step 20 or 30 is too early to judge a run.
 
 Settings, costs and every run: [docs/results.md](docs/results.md). Charts: `uv run --with matplotlib python scripts/plot_readme_charts.py`.
 

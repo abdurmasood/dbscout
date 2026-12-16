@@ -25,25 +25,40 @@ RUNS = [
     ("Run 6: BIRD, screened questions", 58.2),
     ("Run 7: BIRD, 650 questions repeated", 58.6),
     ("Run 8b: BIRD + Spider", 60.6),
+    ("Run 9: run 8b, new seed", 60.3),
 ]
-HIGHLIGHT = "Run 8b: BIRD + Spider"
 
-# Run 8b's held-out databases H (%), 204 questions x 5 samples. results.md, run 8b.
+# Held-out databases H (%), 204 questions x 5 samples. results.md, runs 8b and 9.
 HELDOUT_BY_STEP = {
-    0: 52.1,
-    10: 54.6,
-    20: 58.0,
-    30: 56.6,
-    40: 56.5,
-    50: 57.7,
-    60: 57.6,
-    70: 58.7,
+    "Run 8b": {
+        0: 52.1,
+        10: 54.6,
+        20: 58.0,
+        30: 56.6,
+        40: 56.5,
+        50: 57.7,
+        60: 57.6,
+        70: 58.7,
+    },
+    "Run 9": {
+        0: 54.1,
+        10: 53.3,
+        20: 54.5,
+        30: 56.1,
+        40: 57.2,
+        50: 58.7,
+        60: 59.2,
+        70: 58.9,
+    },
 }
 
 # One SVG must read on GitHub's light (#ffffff) and dark (#0d1117) pages: transparent
-# background, mid-grey ink, one blue that keeps 3:1 contrast on both.
+# background, mid-grey ink, a blue and an orange that keep 3:1 contrast on both.
 INK = "#8a8a8a"
 ACCENT = "#2f85e6"
+ACCENT_2 = "#ee6c2c"
+# The runs that cleared the base model, in the same color in both charts.
+RUN_COLORS = {"Run 8b": ACCENT, "Run 9": ACCENT_2}
 FONT_SIZE = 11
 
 
@@ -60,10 +75,10 @@ def style_axes(axes: plt.Axes) -> None:
 
 def plot_bird_dev_by_run(path: Path) -> None:
     """Dot per run on BIRD dev, with the base model as a dashed reference line."""
-    figure, axes = plt.subplots(figsize=(7.2, 2.6))
+    figure, axes = plt.subplots(figsize=(7.2, 3.0))
     labels = [label for label, _ in RUNS][::-1]
     scores = [score for _, score in RUNS][::-1]
-    colors = [ACCENT if label == HIGHLIGHT else INK for label in labels]
+    colors = [RUN_COLORS.get(label.split(":")[0], INK) for label in labels]
 
     axes.axvline(BASE_BIRD_DEV, color=INK, linestyle="--", linewidth=1)
     axes.text(
@@ -104,25 +119,37 @@ def plot_bird_dev_by_run(path: Path) -> None:
 
 
 def plot_heldout_by_step(path: Path) -> None:
-    """Run 8b's held-out-databases score at each eval step."""
+    """Each run's held-out-databases score at each eval step, named at the line ends."""
     figure, axes = plt.subplots(figsize=(7.2, 2.6))
-    steps = list(HELDOUT_BY_STEP)
-    scores = list(HELDOUT_BY_STEP.values())
-
-    axes.plot(steps, scores, color=ACCENT, linewidth=2, marker="o", markersize=5)
-    # Start label below its point (the line leaves upward), end label above.
-    for step, offset in ((steps[0], (6, -16)), (steps[-1], (0, 8))):
-        axes.annotate(
-            f"{HELDOUT_BY_STEP[step]}%",
-            (step, HELDOUT_BY_STEP[step]),
-            textcoords="offset points",
-            xytext=offset,
-            ha="center",
-            color=INK,
-            fontsize=FONT_SIZE,
+    # Run 8b starts lower and ends lower, so its labels go below its points and
+    # run 9's above: the two end values are only 0.2 points apart.
+    label_offsets = {"Run 8b": -14, "Run 9": 7}
+    for run, by_step in HELDOUT_BY_STEP.items():
+        steps = list(by_step)
+        axes.plot(
+            steps,
+            list(by_step.values()),
+            color=RUN_COLORS[run],
+            linewidth=2,
+            marker="o",
+            markersize=5,
         )
+        for step, text in (
+            (steps[0], f"{by_step[steps[0]]}%"),
+            (steps[-1], f"{run} {by_step[steps[-1]]}%"),
+        ):
+            axes.annotate(
+                text,
+                (step, by_step[step]),
+                textcoords="offset points",
+                xytext=(4, label_offsets[run]),
+                ha="left",
+                color=INK,
+                fontsize=FONT_SIZE,
+            )
 
     axes.set_xticks(steps)
+    axes.set_xlim(-3, 82)
     axes.set_ylim(50, 61)
     axes.set_xlabel("Training step", fontsize=FONT_SIZE)
     axes.set_ylabel("Held-out databases (%)", fontsize=FONT_SIZE)
