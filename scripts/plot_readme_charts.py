@@ -21,24 +21,26 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "docs" / "img"
 # BIRD dev questions answered right, out of 1,534. results.md gives percentages to one
 # decimal plus each run's flips against the base model (wrong->right, right->wrong), and
 # only these counts fit both: base 897 (58.5%); BIRD train only, runs 5-7: 897-7, 897-4,
-# 897+2; BIRD train + Spider, runs 8b and 9: 897+32, 897+28. Counts, not rounded
-# percentages, so the averages are exact.
+# 897+2; BIRD train + Spider: run 9, the saved model, 897+28, and run 8b, the same
+# training with another seed (its model was not kept), 897+32. Counts, not rounded
+# percentages, so the average is exact.
 BIRD_DEV_QUESTIONS = 1534
 BASE_CORRECT = 897
 BIRD_TRAIN_ONLY_CORRECT = [890, 893, 899]
-BIRD_PLUS_SPIDER_CORRECT = [929, 925]
+SAVED_MODEL_CORRECT = 925
+REPEAT_OTHER_SEED_CORRECT = 929
 
-# Held-out databases (%), 204 questions x 5 samples, after each training step.
-# results.md, runs 8b and 9 (same recipe, seeds 42 and 9); the chart shows their mean.
+# The saved model's run (run 9 in results.md): held-out databases (%), 204 questions x 5
+# samples, after each training step.
 HELDOUT_BY_STEP = {
-    0: (52.1, 54.1),
-    10: (54.6, 53.3),
-    20: (58.0, 54.5),
-    30: (56.6, 56.1),
-    40: (56.5, 57.2),
-    50: (57.7, 58.7),
-    60: (57.6, 59.2),
-    70: (58.7, 58.9),
+    0: 54.1,
+    10: 53.3,
+    20: 54.5,
+    30: 56.1,
+    40: 57.2,
+    50: 58.7,
+    60: 59.2,
+    70: 58.9,
 }
 
 # One SVG must read on GitHub's light (#ffffff) and dark (#0d1117) pages: transparent
@@ -65,30 +67,41 @@ def style_axes(axes: plt.Axes) -> None:
 
 
 def plot_bird_dev_by_training_data(path: Path) -> None:
-    """One dot per training setup (the mean of its runs), a whisker for their range."""
-    rows = [
-        ("Base Qwen3-4B, untrained", [BASE_CORRECT], INK),
-        ("RL on BIRD train only\n(3 attempts)", BIRD_TRAIN_ONLY_CORRECT, INK),
-        ("RL on BIRD train + Spider\n(2 seeds)", BIRD_PLUS_SPIDER_CORRECT, ACCENT),
-    ][::-1]
+    """Base, BIRD-train-only mean with its range, and the saved model with its repeat."""
     figure, axes = plt.subplots(figsize=(7.2, 2.4))
-    axes.axvline(percent(BASE_CORRECT), color=INK, linestyle="--", linewidth=1)
-    for row, (_, counts, color) in enumerate(rows):
-        low, high = percent(min(counts)), percent(max(counts))
-        average = percent(mean(counts))
-        if len(counts) > 1:
-            axes.plot([low, high], [row, row], color=color, linewidth=2)
-            for end in (low, high):
-                axes.plot([end, end], [row - 0.12, row + 0.12], color=color, lw=2)
-        axes.scatter([average], [row], color=color, s=70, zorder=3)
-        label = f"{average:.1f}%"
-        if len(counts) > 1:
-            label += f"  (range {low:.1f}–{high:.1f})"  # the whisker's ends
-        axes.text(high + 0.12, row, label, color=INK, fontsize=FONT_SIZE, va="center")
+    base = percent(BASE_CORRECT)
+    axes.axvline(base, color=INK, linestyle="--", linewidth=1)
+    label_style = {"color": INK, "fontsize": FONT_SIZE, "va": "center"}
 
-    axes.set_yticks(range(len(rows)), [label for label, _, _ in rows])
-    axes.set_ylim(-0.6, len(rows) - 0.4)
-    axes.set_xlim(57.5, 62.0)
+    axes.scatter([base], [2], color=INK, s=70, zorder=3)
+    axes.text(base + 0.12, 2, f"{base:.1f}%", **label_style)
+
+    low = percent(min(BIRD_TRAIN_ONLY_CORRECT))
+    high = percent(max(BIRD_TRAIN_ONLY_CORRECT))
+    average = percent(mean(BIRD_TRAIN_ONLY_CORRECT))
+    axes.plot([low, high], [1, 1], color=INK, linewidth=2)
+    for end in (low, high):
+        axes.plot([end, end], [0.88, 1.12], color=INK, linewidth=2)
+    axes.scatter([average], [1], color=INK, s=70, zorder=3)
+    axes.text(
+        high + 0.12, 1, f"{average:.1f}%  (range {low:.1f}–{high:.1f})", **label_style
+    )
+
+    saved = percent(SAVED_MODEL_CORRECT)
+    repeat = percent(REPEAT_OTHER_SEED_CORRECT)
+    axes.scatter([saved], [0], color=ACCENT, s=70, zorder=3)
+    axes.text(saved - 0.12, 0, f"{saved:.1f}%", ha="right", **label_style)
+    axes.scatter([repeat], [0], s=40, facecolors="none", edgecolors=ACCENT, zorder=3)
+    axes.text(repeat + 0.1, 0, f"repeat, other seed: {repeat:.1f}%", **label_style)
+
+    labels = [
+        "RL on BIRD train + Spider\n(saved model)",
+        "RL on BIRD train only\n(3 attempts)",
+        "Base Qwen3-4B, untrained",
+    ]
+    axes.set_yticks(range(3), labels)
+    axes.set_ylim(-0.6, 2.6)
+    axes.set_xlim(57.5, 62.5)
     axes.set_xlabel("BIRD dev questions answered right (%)", fontsize=FONT_SIZE)
     axes.grid(axis="x", color=INK, alpha=0.25, linewidth=0.6)
     axes.set_axisbelow(True)
@@ -99,16 +112,16 @@ def plot_bird_dev_by_training_data(path: Path) -> None:
     plt.close(figure)
 
 
-def plot_heldout_average_by_step(path: Path) -> None:
-    """Mean of the two seeds' held-out score at each eval step, ends labeled."""
+def plot_heldout_by_step(path: Path) -> None:
+    """The saved model's held-out score at each eval step, ends labeled."""
     steps = list(HELDOUT_BY_STEP)
-    averages = [mean(scores) for scores in HELDOUT_BY_STEP.values()]
+    scores = list(HELDOUT_BY_STEP.values())
     figure, axes = plt.subplots(figsize=(9.0, 2.6))
-    axes.plot(steps, averages, color=ACCENT, linewidth=2, marker="o", markersize=5)
-    for step, average in ((steps[0], averages[0]), (steps[-1], averages[-1])):
+    axes.plot(steps, scores, color=ACCENT, linewidth=2, marker="o", markersize=5)
+    for step, score in ((steps[0], scores[0]), (steps[-1], scores[-1])):
         axes.annotate(
-            f"{average:.1f}%",
-            (step, average),
+            f"{score:.1f}%",
+            (step, score),
             textcoords="offset points",
             xytext=(0, 8),
             ha="center",
@@ -117,7 +130,7 @@ def plot_heldout_average_by_step(path: Path) -> None:
         )
 
     axes.set_title(
-        "Score on 10 databases never seen in training",
+        "Saved model's score on 10 databases never seen in training",
         color=INK,
         fontsize=FONT_SIZE,
         loc="left",
@@ -140,7 +153,7 @@ def main() -> None:
         "dbscout"  # stable element ids, so reruns diff cleanly
     )
     plot_bird_dev_by_training_data(OUT_DIR / "bird_dev_by_training_data.svg")
-    plot_heldout_average_by_step(OUT_DIR / "heldout_average_by_step.svg")
+    plot_heldout_by_step(OUT_DIR / "heldout_saved_model_by_step.svg")
 
 
 if __name__ == "__main__":
