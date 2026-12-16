@@ -4,6 +4,29 @@ Given a database it has never seen and a question, return the correct answer in 
 
 See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased build plan.
 
+## Results
+
+Multi-turn RL (GRPO) on Qwen3-4B took BIRD dev from 58.5% to 60.6% in run 8b. That is one run with one seed; run 9 repeats it with a new seed and is pending.
+
+![BIRD dev answer accuracy by training run, against base Qwen3-4B at 58.5%](docs/img/bird_dev_by_run.svg)
+
+| BIRD dev | Questions | Base Qwen3-4B | Run 8b |
+|---|---:|---:|---:|
+| **Overall** | 1,534 | 58.5% | **60.6%** |
+| Simple | 925 | 66.3% | 67.9% |
+| Moderate | 464 | 49.6% | 50.6% |
+| Challenging | 145 | 37.2% | 45.5% |
+
+Run 8b's score on 204 questions from 10 BIRD train databases held out of training:
+
+![Run 8b's held-out-databases score by training step, 52.1% at step 0 to 58.7% at step 70](docs/img/heldout_by_step.svg)
+
+- Training on BIRD train alone (runs 5–7) left BIRD dev at 58.0–58.6%. Run 7's held-back questions rose 4.5 points, but they came from its training databases.
+- Adding Spider's questions from 135 more databases (run 8b) raised BIRD dev 2.09 points over the base model, paired by question (SE 0.85).
+- Holding out whole databases predicted it: that check was up 5.98 points at step 20, and BIRD dev moved with it.
+
+Settings, costs and every run: [docs/results.md](docs/results.md). Charts: `uv run --with matplotlib python scripts/plot_readme_charts.py`.
+
 ## Setup
 
 **Requirements:** an Apple Silicon Mac (the baseline runs Qwen3-4B with MLX), [uv](https://docs.astral.sh/uv/), [just](https://just.systems/), and about 33 GB of free disk (32 GB of downloads plus 1 GB of headroom).
