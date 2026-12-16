@@ -6,22 +6,22 @@ See [docs/implementation-plan.md](docs/implementation-plan.md) for the phased bu
 
 ## Results
 
-Multi-turn RL (GRPO) took Qwen3-4B from 58.5% to 60.4% on BIRD dev, +1.96 points (standard error 0.74, paired by question). The trained score is the average of two training runs with different seeds.
+Multi-turn RL (GRPO) took Qwen3-4B from 58.5% to 60.3% on BIRD dev, +1.83 points (standard error 0.82, paired by question). The same training repeated with a different seed scored 60.6%, so the gain repeats.
 
-![BIRD dev: base Qwen3-4B 58.5%, RL on BIRD train only 58.3% (range 58.0–58.6% over 3 attempts), RL on BIRD train plus Spider 60.4% (range 60.3–60.6% over 2 seeds)](docs/img/bird_dev_by_training_data.svg)
+![BIRD dev: base Qwen3-4B 58.5%; RL on BIRD train only 58.3% (range 58.0–58.6% over 3 attempts); RL on BIRD train plus Spider 60.3% for the saved model, 60.6% for a repeat with another seed](docs/img/bird_dev_by_training_data.svg)
 
 | BIRD dev | Questions | Base | Trained |
 |---|---:|---:|---:|
-| **Overall** | 1,534 | 58.5% | **60.4%** |
-| Simple | 925 | 66.3% | 68.1% |
-| Moderate | 464 | 49.6% | 50.2% |
-| Challenging | 145 | 37.2% | 44.1% |
+| **Overall** | 1,534 | 58.5% | **60.3%** |
+| Simple | 925 | 66.3% | 68.3% |
+| Moderate | 464 | 49.6% | 49.8% |
+| Challenging | 145 | 37.2% | 42.8% |
 
-![Score on 10 databases never seen in training, average of the two runs: 53.1% at step 0, 58.8% at step 70](docs/img/heldout_average_by_step.svg)
+![The saved model's score on 10 databases never seen in training, by training step: 54.1% at step 0, 58.9% at step 70](docs/img/heldout_saved_model_by_step.svg)
 
 - Training on BIRD train alone left BIRD dev flat: 58.0–58.6% over three attempts.
-- Adding Spider's questions, from 135 more databases, raised it in both seeds.
-- One seed gained nothing on the unseen databases by step 20 and caught up by step 50, so judging a run at step 20 or 30 misleads.
+- Adding Spider's questions, from 135 more databases, raised it.
+- The score on unseen databases was flat until step 20 and rose by step 50, so judging a run at step 20 or 30 misleads.
 
 Settings, costs and every run: [docs/results.md](docs/results.md). Charts: `uv run --with matplotlib python scripts/plot_readme_charts.py`.
 
