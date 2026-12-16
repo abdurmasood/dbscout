@@ -23,6 +23,19 @@ Multi-turn RL (GRPO) took Qwen3-4B from 58.5% to 60.3% on BIRD dev, +1.83 points
 - Adding Spider's questions, from 135 more databases, raised it.
 - The score on unseen databases was flat until step 20 and rose by step 50, so judging a run at step 20 or 30 misleads.
 
+**Against published models** (BIRD dev, %):
+
+| System | Base model | Untrained | Trained |
+|---|---|---:|---:|
+| **dbscout** | Qwen3-4B | 58.5 | **60.3** |
+| MTIR-SQL | Qwen3-4B | 47.6 | 63.1 |
+| SQL-R1-7B | Qwen2.5-Coder-7B | 58.2 | 63.7 |
+| Reasoning-SQL-7B | Qwen2.5-Coder-7B | 58.73 | 64.01 |
+| OmniSQL-7B | Qwen2.5-Coder-7B-Instruct | 50.9 | 63.9 |
+| SQL-Trail-7B | Qwen2.5-Coder-7B-Instruct | 50.9 | 60.1 |
+
+dbscout ends below all of them except SQL-Trail-7B, which it matches, and its gain (+1.8) is much smaller than theirs (+5 to +16). Prompts and decoding differ between papers (dbscout scores one sample at temperature 0.6), so the rows are not directly comparable. Sources: [docs/report.md, section 5](docs/report.md#5-how-it-compares-to-published-work).
+
 Settings, costs and every run: [docs/results.md](docs/results.md). Charts: `uv run --with matplotlib python scripts/plot_readme_charts.py`.
 
 Full write-up: [docs/report.md](docs/report.md).
