@@ -20,7 +20,7 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "docs" / "img"
 # (label, untrained start, trained scores) on BIRD dev (%), each pair from one table of
 # one paper, so start and end share that paper's prompt and decoding.
 SYSTEMS = [
-    ("dbscout, Qwen3-4B\n(1 sample, T 0.6; runs 8b, 9)", 58.5, [60.3, 60.6]),
+    ("dbscout, Qwen3-4B\n(1 sample, T 0.6; two seeds)", 58.5, [60.3, 60.6]),
     ("MTIR-SQL, Qwen3-4B\n(greedy; Table 4)", 47.6, [63.1]),
     ("SQL-R1-7B, Qwen2.5-Coder-7B\n(greedy; Table 8)", 58.2, [63.7]),
     (
@@ -38,20 +38,21 @@ ACCENT = "#2f85e6"
 FONT_SIZE = 10
 
 # The per-run charts in report sections 3 and 4 (the README shows averages instead).
-# BIRD dev answer accuracy (%), 1,534 questions. results.md, each launch's table.
+# BIRD dev answer accuracy (%), 1,534 questions. results.md, each launch's table
+# (runs 4-7, 8b and 9 there). The report names the last two by seed.
 BASE_BIRD_DEV = 58.5
 RUNS = [
-    ("Run 4: SkyRL-SQL questions", 58.4),
-    ("Run 5: BIRD train", 58.0),
-    ("Run 6: BIRD, screened questions", 58.2),
-    ("Run 7: BIRD, 650 questions repeated", 58.6),
-    ("Run 8b: BIRD + Spider", 60.6),
-    ("Run 9: run 8b, new seed", 60.3),
+    ("SkyRL-SQL questions", 58.4),
+    ("BIRD train", 58.0),
+    ("BIRD, screened questions", 58.2),
+    ("BIRD, 650 questions repeated", 58.6),
+    ("BIRD + Spider, seed 42", 60.6),
+    ("BIRD + Spider, seed 9 (saved)", 60.3),
 ]
 
 # Held-out databases H (%), 204 questions x 5 samples. results.md, runs 8b and 9.
 HELDOUT_BY_STEP = {
-    "Run 8b": {
+    "Seed 42": {
         0: 52.1,
         10: 54.6,
         20: 58.0,
@@ -61,7 +62,7 @@ HELDOUT_BY_STEP = {
         60: 57.6,
         70: 58.7,
     },
-    "Run 9": {
+    "Seed 9 (saved)": {
         0: 54.1,
         10: 53.3,
         20: 54.5,
@@ -74,8 +75,12 @@ HELDOUT_BY_STEP = {
 }
 
 ACCENT_2 = "#ee6c2c"
-# The runs that cleared the base model, in the same color in both charts.
-RUN_COLORS = {"Run 8b": ACCENT, "Run 9": ACCENT_2}
+# The two seeds that cleared the base model, in the same color in both charts.
+RUN_COLORS = {"Seed 42": ACCENT, "Seed 9 (saved)": ACCENT_2}
+SEED_OF_RUN = {
+    "BIRD + Spider, seed 42": "Seed 42",
+    "BIRD + Spider, seed 9 (saved)": "Seed 9 (saved)",
+}
 RUN_CHART_FONT_SIZE = 11
 
 
@@ -141,7 +146,7 @@ def plot_bird_dev_by_run(path: Path) -> None:
     figure, axes = plt.subplots(figsize=(7.2, 3.0))
     labels = [label for label, _ in RUNS][::-1]
     scores = [score for _, score in RUNS][::-1]
-    colors = [RUN_COLORS.get(label.split(":")[0], INK) for label in labels]
+    colors = [RUN_COLORS.get(SEED_OF_RUN.get(label, ""), INK) for label in labels]
 
     axes.axvline(BASE_BIRD_DEV, color=INK, linestyle="--", linewidth=1)
     axes.text(
@@ -184,9 +189,9 @@ def plot_bird_dev_by_run(path: Path) -> None:
 def plot_heldout_by_step(path: Path) -> None:
     """Each run's held-out-databases score at each eval step, named at the line ends."""
     figure, axes = plt.subplots(figsize=(7.2, 2.6))
-    # Run 8b starts lower and ends lower, so its labels go below its points and
-    # run 9's above: the two end values are only 0.2 points apart.
-    label_offsets = {"Run 8b": -14, "Run 9": 7}
+    # Seed 42 starts lower and ends lower, so its labels go below its points and
+    # seed 9's above: the two end values are only 0.2 points apart.
+    label_offsets = {"Seed 42": -14, "Seed 9 (saved)": 7}
     for run, by_step in HELDOUT_BY_STEP.items():
         steps = list(by_step)
         axes.plot(
