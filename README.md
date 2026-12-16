@@ -27,6 +27,8 @@ Score on 204 questions from 10 BIRD train databases held out of training:
 
 Settings, costs and every run: [docs/results.md](docs/results.md). Charts: `uv run --with matplotlib python scripts/plot_readme_charts.py`.
 
+Full write-up: [docs/report.md](docs/report.md).
+
 ## Setup
 
 **Requirements:** an Apple Silicon Mac (the baseline runs Qwen3-4B with MLX), [uv](https://docs.astral.sh/uv/), [just](https://just.systems/), and about 33 GB of free disk (32 GB of downloads plus 1 GB of headroom).
