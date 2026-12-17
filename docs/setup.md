@@ -20,6 +20,16 @@ just setup
 
 `just check` expects 1,532 of the 1,534 questions to score 1.0. The other two, `bird-dev-518` and `bird-dev-701`, can't be scored: their correct SQL runs past SkyRL's 30 s grading timeout.
 
+## Test the trained model
+
+The saved model is on Hugging Face: [`abdurrafeymasood/dbscout-qwen3-4b`](https://huggingface.co/abdurrafeymasood/dbscout-qwen3-4b). After `just setup`:
+
+```sh
+uv run dbscout eval --model abdurrafeymasood/dbscout-qwen3-4b --limit 2   # the first 2 questions
+```
+
+The first run downloads its weights into the Hugging Face cache: float32, one 17.6 GB file, so it needs that much more free disk. Drop `--limit 2` to score all 1,534 questions.
+
 ## On a Linux GPU
 
 The same harness runs against a vLLM server, many questions at once. After `just setup`:
@@ -33,7 +43,7 @@ uv run dbscout eval --engine vllm --concurrency 32 --run-dir runs/qwen3-4b-bird-
 
 ## Train
 
-The saved model came from 70 GRPO steps on BIRD train plus Spider, checked every 10 steps on 10 BIRD train databases kept out of training. It ran on a RunPod pod with 8 H100 SXM GPUs: 266 minutes and $155.83, 29 of those minutes spent waiting between restarts ([lab log](lab-log.md#p2-ninth-launch-run-8b-again-with-a-new-seed-run-9-bird-dev-603)). The same recipe with seed 42 took 224 minutes and $130.82. Its weights are not published.
+The saved model came from 70 GRPO steps on BIRD train plus Spider, checked every 10 steps on 10 BIRD train databases kept out of training. It ran on a RunPod pod with 8 H100 SXM GPUs: 266 minutes and $155.83, 29 of those minutes spent waiting between restarts ([lab log](lab-log.md#p2-ninth-launch-run-8b-again-with-a-new-seed-run-9-bird-dev-603)). The same recipe with seed 42 took 224 minutes and $130.82; its weights were not kept.
 
 Set up the pod as in the [runbook](qwen3-small-run.md#runbook), then train:
 
