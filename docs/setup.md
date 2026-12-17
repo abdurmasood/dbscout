@@ -31,6 +31,28 @@ uv run dbscout eval --engine vllm --concurrency 32 --run-dir runs/qwen3-4b-bird-
 
 `dbscout eval` checks that the server serves the same Qwen3-4B snapshot, and records the vLLM version and GPU in the run's `manifest.json`. Sampling matches the Mac run: temperature 0.6, top-p 0.95, top-k off, 3,000 tokens per turn.
 
+## Train
+
+The saved model came from 70 GRPO steps on BIRD train plus Spider, checked every 10 steps on 10 BIRD train databases kept out of training. It ran on a RunPod pod with 8 H100 SXM GPUs: 266 minutes and $155.83, 29 of those minutes spent waiting between restarts ([lab log](lab-log.md#p2-ninth-launch-run-8b-again-with-a-new-seed-run-9-bird-dev-603)). The same recipe with seed 42 took 224 minutes and $130.82. Its weights are not published.
+
+Set up the pod as in the [runbook](qwen3-small-run.md#runbook), then train:
+
+```sh
+GYM=dbscout TRAIN_SET=bird MAX_STEPS=70 EVAL_INTERVAL=10 KEEP_EXPORTS=30 EVAL_SAMPLES=5 \
+BIRD_TRAIN_FILE=$DBSCOUT_DATA/bird_train/train_bird_spider.parquet \
+VAL_FILE=$DBSCOUT_DATA/bird_train/heldout_dbs.parquet scripts/train/qwen3_4b_small.sh trainer.seed=9
+```
+
+Then score the step-70 export on BIRD dev: `scripts/train/score_bird_dev.sh <run folder>/exports/global_step_70/policy`.
+
+`just setup` makes neither input file; copy both to the pod before `pod_setup.sh`. They are built from BIRD train and Spider train, after screening the base model on each question (5 answers, kept if they score differently). The screens ran on RTX 4090 pods for $28.27 in all. Each script's header has its exact command:
+
+1. `scripts/train/build_bird_train.py`: BIRD train in SkyRL's format. Its databases come from data.zip: `uv run python -m dbscout.setup bird-train-dbs` (32.4 GB).
+2. Screen it ([log](lab-log.md#p2-question-screen-base-qwen3-4b-on-all-of-bird-train-5-samples-each)): `shard_questions.py`, `screen_pod.sh`, `merge_shards.py`, `score_groups.py`, `select_learnable.py` → `train_learnable.parquet`.
+3. `scripts/train/split_heldout_dbs.py` → `train_minus_heldout_dbs.parquet` and `heldout_dbs.parquet`.
+4. `scripts/train/fetch_spider.py` (Spider's questions and databases, from data.zip) and `build_spider_train.py`: Spider train, screened the same way ([log](lab-log.md#p2-spider-full-screen-base-qwen3-4b-on-the-other-6157-spider-train-questions-5-samples-each)).
+5. `scripts/train/merge_train_sets.py` → `train_bird_spider.parquet` (3,505 questions).
+
 ## Turn layout
 
 By default each SQL result goes back to the model as its own user message, built with the model's chat template, as SkyRL trains with `generator.use_conversation_multi_turn=true`. `--turn-layout single-message` appends everything to one assistant message instead, the layout of the first baselines; each run's `manifest.json` records which one it used.
