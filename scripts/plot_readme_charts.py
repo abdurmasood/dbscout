@@ -9,7 +9,6 @@ matplotlib is not a dbscout dependency; `uv run --with` brings it in for this ru
 """
 
 from pathlib import Path
-from statistics import mean
 
 import matplotlib
 
@@ -20,15 +19,10 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "docs" / "img"
 
 # BIRD dev questions answered right, out of 1,534. results.md gives percentages to one
 # decimal plus each run's flips against the base model (wrong->right, right->wrong), and
-# only these counts fit both: base 897 (58.5%); BIRD train only, runs 5-7: 897-7, 897-4,
-# 897+2; BIRD train + Spider: run 9, the saved model, 897+28, and run 8b, the same
-# training with another seed (its model was not kept), 897+32. Counts, not rounded
-# percentages, so the average is exact.
+# only these counts fit both: base 897 (58.5%); the saved model, run 9, 897+28 (60.3%).
 BIRD_DEV_QUESTIONS = 1534
 BASE_CORRECT = 897
-BIRD_TRAIN_ONLY_CORRECT = [890, 893, 899]
 SAVED_MODEL_CORRECT = 925
-REPEAT_OTHER_SEED_CORRECT = 929
 
 # Published systems on BIRD dev (%): (name, base model, untrained, trained), each pair
 # from one table of one paper; docs/report.md section 5 cites them. dbscout comes first.
@@ -64,48 +58,38 @@ def style_axes(axes: plt.Axes) -> None:
     axes.yaxis.label.set_color(INK)
 
 
-def plot_bird_dev_by_training_data(path: Path) -> None:
-    """Base, BIRD-train-only mean with its range, and the saved model with its repeat."""
-    figure, axes = plt.subplots(figsize=(7.2, 2.4))
-    base = percent(BASE_CORRECT)
-    axes.axvline(base, color=INK, linestyle="--", linewidth=1)
-    label_style = {"color": INK, "fontsize": FONT_SIZE, "va": "center"}
-
-    axes.scatter([base], [2], color=INK, s=70, zorder=3)
-    axes.text(base + 0.12, 2, f"{base:.1f}%", **label_style)
-
-    low = percent(min(BIRD_TRAIN_ONLY_CORRECT))
-    high = percent(max(BIRD_TRAIN_ONLY_CORRECT))
-    average = percent(mean(BIRD_TRAIN_ONLY_CORRECT))
-    axes.plot([low, high], [1, 1], color=INK, linewidth=2)
-    for end in (low, high):
-        axes.plot([end, end], [0.88, 1.12], color=INK, linewidth=2)
-    axes.scatter([average], [1], color=INK, s=70, zorder=3)
-    axes.text(
-        high + 0.12, 1, f"{average:.1f}%  (range {low:.1f}–{high:.1f})", **label_style
-    )
-
-    saved = percent(SAVED_MODEL_CORRECT)
-    repeat = percent(REPEAT_OTHER_SEED_CORRECT)
-    axes.scatter([saved], [0], color=ACCENT, s=70, zorder=3)
-    axes.text(saved - 0.12, 0, f"{saved:.1f}%", ha="right", **label_style)
-    axes.scatter([repeat], [0], s=40, facecolors="none", edgecolors=ACCENT, zorder=3)
-    axes.text(repeat + 0.1, 0, f"repeat, other seed: {repeat:.1f}%", **label_style)
-
-    labels = [
-        "RL on BIRD train + Spider\n(saved model)",
-        "RL on BIRD train only\n(3 attempts)",
-        "Base Qwen3-4B, untrained",
+def plot_bird_dev_before_after(path: Path) -> None:
+    """Two bars from zero: untrained Qwen3-4B and the saved dbscout model."""
+    figure, axes = plt.subplots(figsize=(7.2, 1.5))
+    rows = [
+        ("Qwen3-4B, untrained", percent(BASE_CORRECT), INK),
+        ("dbscout, trained", percent(SAVED_MODEL_CORRECT), ACCENT),
     ]
-    axes.set_yticks(range(3), labels)
-    axes.set_ylim(-0.6, 2.6)
-    axes.set_xlim(57.5, 62.5)
+    positions = list(range(len(rows)))[::-1]
+    for position, (_, value, color) in zip(positions, rows):
+        axes.barh(position, value, height=0.5, color=color)
+        axes.text(
+            value + 1,
+            position,
+            f"{value:.1f}%",
+            color=INK,
+            fontsize=FONT_SIZE,
+            va="center",
+        )
+    axes.set_yticks(positions, [name for name, _, _ in rows])
+    axes.set_ylim(-0.6, len(rows) - 0.4)
+    # The full 0-100 scale, so a 1.8-point gain looks as small as it is.
+    axes.set_xlim(0, 100)
     axes.set_xlabel("BIRD dev questions answered right (%)", fontsize=FONT_SIZE)
     axes.grid(axis="x", color=INK, alpha=0.25, linewidth=0.6)
     axes.set_axisbelow(True)
     style_axes(axes)
     axes.spines["left"].set_visible(False)
     axes.tick_params(axis="y", length=0)
+    for tick_label in axes.get_yticklabels():
+        if tick_label.get_text().startswith("dbscout"):
+            tick_label.set_color(ACCENT)
+            tick_label.set_fontweight("bold")
     figure.savefig(path, transparent=True, bbox_inches="tight", metadata={"Date": None})
     plt.close(figure)
 
@@ -155,7 +139,7 @@ def main() -> None:
     plt.rcParams["svg.hashsalt"] = (
         "dbscout"  # stable element ids, so reruns diff cleanly
     )
-    plot_bird_dev_by_training_data(OUT_DIR / "bird_dev_by_training_data.svg")
+    plot_bird_dev_before_after(OUT_DIR / "bird_dev_before_after.svg")
     plot_vs_published(OUT_DIR / "readme_vs_published.svg")
 
 
