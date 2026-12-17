@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="700" viewBox="0 0 820 700" font-family="'DejaVu Sans', Verdana, Geneva, sans-serif" font-size="15">
+  <title>How dbscout works</title>
+  <!-- Hand-drawn. Colours as scripts/plot_readme_charts.py: transparent background,
+       grey ink #8a8a8a and blue #2f85e6 (the model) read on GitHub's light and dark pages. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a8a8a"/>
+    </marker>
+  </defs>
+  <g fill="#8a8a8a" stroke="none" text-anchor="middle">
+
+    <!-- Input -->
+    <rect x="235" y="8" width="350" height="64" rx="8" fill="#8a8a8a" fill-opacity="0.08" stroke="#8a8a8a" stroke-width="1.5"/>
+    <text x="410" y="35">Question + database schema</text>
+    <text x="410" y="57">+ BIRD's hint, if any</text>
+    <line x1="410" y1="72" x2="410" y2="106" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <!-- The loop -->
+    <rect x="20" y="108" width="780" height="176" rx="12" fill="none" stroke="#8a8a8a" stroke-width="1.5"/>
+    <text x="40" y="136" text-anchor="start" font-weight="bold">Repeats, up to 5 turns (6 in training)</text>
+    <rect x="40" y="156" width="280" height="96" rx="8" fill="#2f85e6" fill-opacity="0.12" stroke="#2f85e6" stroke-width="1.5"/>
+    <text x="180" y="198" fill="#2f85e6">Qwen3-4B thinks, then</text>
+    <text x="180" y="220" fill="#2f85e6">writes a SQL query</text>
+    <rect x="500" y="156" width="280" height="96" rx="8" fill="#8a8a8a" fill-opacity="0.08" stroke="#8a8a8a" stroke-width="1.5"/>
+    <text x="640" y="198">A read-only database</text>
+    <text x="640" y="220">runs it (5 s limit)</text>
+    <line x1="322" y1="184" x2="496" y2="184" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="410" y="175" font-size="14">SQL query</text>
+    <line x1="498" y1="224" x2="324" y2="224" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="410" y="246" font-size="14">rows, or the error</text>
+
+    <!-- Final answer and grading -->
+    <line x1="410" y1="284" x2="410" y2="316" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="422" y="305" text-anchor="start" font-size="14">done</text>
+    <rect x="235" y="318" width="350" height="52" rx="8" fill="#2f85e6" fill-opacity="0.12" stroke="#2f85e6" stroke-width="1.5"/>
+    <text x="410" y="349" fill="#2f85e6">Qwen3-4B gives its final SQL</text>
+    <line x1="410" y1="370" x2="410" y2="400" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="185" y="402" width="450" height="64" rx="8" fill="#8a8a8a" fill-opacity="0.08" stroke="#8a8a8a" stroke-width="1.5"/>
+    <text x="410" y="429">Graded: does it return the same rows</text>
+    <text x="410" y="451">as the correct SQL?</text>
+
+    <!-- Training only -->
+    <line x1="410" y1="466" x2="410" y2="502" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <rect x="20" y="504" width="780" height="188" rx="12" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-dasharray="7 5"/>
+    <text x="40" y="532" text-anchor="start" font-weight="bold">Training only</text>
+    <rect x="40" y="548" width="320" height="128" rx="8" fill="#8a8a8a" fill-opacity="0.08" stroke="#8a8a8a" stroke-width="1.5"/>
+    <g text-anchor="start">
+      <text x="60" y="576">Score</text>
+      <text x="60" y="600"><tspan font-weight="bold">1</tspan>  same rows</text>
+      <text x="60" y="622"><tspan font-weight="bold">up to 0.5</tspan>  near miss</text>
+      <text x="60" y="644"><tspan font-weight="bold">0</tspan>  wrong rows or SQL error</text>
+      <text x="60" y="666"><tspan font-weight="bold">−1</tspan>  no final SQL</text>
+    </g>
+    <line x1="362" y1="612" x2="436" y2="612" stroke="#8a8a8a" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <rect x="440" y="548" width="340" height="128" rx="8" fill="#2f85e6" fill-opacity="0.12" stroke="#2f85e6" stroke-width="1.5"/>
+    <text x="610" y="586" fill="#2f85e6">5 answers per question:</text>
+    <text x="610" y="608" fill="#2f85e6">those that scored above their</text>
+    <text x="610" y="630" fill="#2f85e6">group's average are made</text>
+    <text x="610" y="652" fill="#2f85e6">more likely (GRPO)</text>
+  </g>
+</svg>

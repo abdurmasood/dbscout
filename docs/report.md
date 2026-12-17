@@ -11,18 +11,7 @@ All dbscout numbers come from [results.md](results.md) and the held-out-database
 
 Qwen3-4B (`Qwen/Qwen3-4B@1cfa9a72`) as an agent: for each question it can run SQL on the real database, read the rows that come back, and then give a final query. It is trained with multi-turn GRPO in SkyRL v0.3.0 and scored on BIRD dev: 1,534 questions on 11 databases. None of those databases is in BIRD train, so the score measures how the model does on databases it has never seen.
 
-```
-question + schema + BIRD hint
-   │
-   ▼
-<think> … </think>  <sql>SELECT …</sql>          up to 5 turns (6 in training)
-   │                                  ▲
-   ▼                                  │
-read-only SQLite, 5 s limit ──► rows back as a new user message
-   │
-   ▼
-<solution>SELECT …</solution>  ──► graded: same rows as the correct SQL?
-```
+![How dbscout works: a question, its database schema and BIRD's hint, if any, go to Qwen3-4B, which thinks and writes a SQL query; a read-only database runs it with a 5 s limit and sends back the rows or the error, and this repeats up to 5 turns (6 in training) until the model gives its final SQL, graded on whether it returns the same rows as the correct SQL; in training only, each answer is scored (1 same rows, up to 0.5 near miss, 0 wrong rows or SQL error, −1 no final SQL) and, of 5 answers per question, those that scored above their group's average are made more likely (GRPO)](img/how_it_works.svg)
 
 ## 2. Setup
 
