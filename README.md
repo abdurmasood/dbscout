@@ -31,10 +31,11 @@ Training is multi-turn GRPO in SkyRL, on BIRD train plus Spider. More in [docs/r
    ```sh
    git clone https://github.com/abdurmasood/dbscout && cd dbscout && just setup
    ```
-2. **Test a model on BIRD dev.** Runs the base Qwen3-4B on the Mac and grades its answers; `--model` takes another model. The trained model's weights are not published, so this tests the base model unless you train your own. On a Linux GPU it is faster: all 1,534 questions took 56 minutes on one RTX 4090 ([how](docs/setup.md#on-a-linux-gpu)).
+2. **Test a model on BIRD dev.** Runs the base Qwen3-4B on the Mac and grades its answers; `--model` takes another model, such as the trained one, [published on Hugging Face](https://huggingface.co/abdurrafeymasood/dbscout-qwen3-4b) (17.6 GB, downloaded on its first run). On a Linux GPU it is faster: all 1,534 questions took 56 minutes on one RTX 4090 ([how](docs/setup.md#on-a-linux-gpu)).
    ```sh
    uv run dbscout eval --limit 2   # the first 2 questions
    uv run dbscout eval             # all 1,534
+   uv run dbscout eval --model abdurrafeymasood/dbscout-qwen3-4b --limit 2   # the trained model
    ```
 3. **Train.** Needs 8 H100 GPUs on one rented machine; the saved model's run took about 4.4 hours and cost $156. Command and inputs: [setup.md](docs/setup.md#train).
 
