@@ -325,15 +325,17 @@ def model_snapshot(model: str) -> Path:
     """Returns the local snapshot folder of model, so the recorded revision is what runs.
 
     A model that is a local folder is used as it is. The pinned model resolves to its
-    pinned commit: `just model` downloads by commit, which leaves no "main" ref in the
-    cache to resolve. Other models resolve "main".
+    pinned commit from the cache: `just model` downloads by commit, which leaves no
+    "main" ref in the cache to resolve. Other models resolve "main" and are downloaded
+    if they are not in the cache yet.
     """
     if Path(model).is_dir():
         return Path(model).resolve()
     from huggingface_hub import snapshot_download
 
-    revision = QWEN3_4B.revision if model == QWEN3_4B.repo_id else None
-    return Path(snapshot_download(model, revision=revision, local_files_only=True))
+    pinned = model == QWEN3_4B.repo_id
+    revision = QWEN3_4B.revision if pinned else None
+    return Path(snapshot_download(model, revision=revision, local_files_only=pinned))
 
 
 def is_hub_snapshot(model_path: Path) -> bool:

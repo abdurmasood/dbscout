@@ -189,6 +189,24 @@ def test_model_snapshot_resolves_the_pinned_model_by_its_commit(
     assert calls[1] == ("someone/other-model", None)
 
 
+def test_model_snapshot_downloads_other_hub_models_but_not_the_pinned_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A published model, such as the trained one, is not in a fresh cache yet.
+    local_only: dict[str, bool] = {}
+
+    def fake_snapshot_download(repo_id: str, **kwargs: Any) -> str:
+        local_only[repo_id] = kwargs["local_files_only"]
+        return f"/hf/{repo_id}"
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot_download)
+
+    model_snapshot("Qwen/Qwen3-4B")
+    model_snapshot("someone/other-model")
+
+    assert local_only == {"Qwen/Qwen3-4B": True, "someone/other-model": False}
+
+
 def test_model_snapshot_uses_a_local_folder_as_it_is(tmp_path: Path) -> None:
     export = tmp_path / "global_step_30" / "policy"
     export.mkdir(parents=True)
