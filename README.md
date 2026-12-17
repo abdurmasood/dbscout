@@ -8,7 +8,7 @@ Training took BIRD dev from 58.5% to 60.3%: +1.83 points (SE 0.82, paired by que
 
 ![BIRD dev: base Qwen3-4B 58.5%; RL on BIRD train only 58.3% (range 58.0–58.6% over 3 attempts); RL on BIRD train plus Spider 60.3% for the saved model, 60.6% for a repeat with another seed](docs/img/bird_dev_by_training_data.svg)
 
-What it learned ([how this was measured](docs/results.md#behaviour-check-what-rl-changed-in-how-the-model-answers)):
+What it learned ([how this was measured](docs/lab-log.md#behaviour-check-what-rl-changed-in-how-the-model-answers)):
 
 - It now submits a query it already ran and saw rows from: 86% of answers, up from 76% (87% with the other seed). It almost never answers without running a query: 1% of questions, down from 11%.
 - It did not get better at fixing SQL errors or at retrying after empty results.
