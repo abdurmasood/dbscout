@@ -21,13 +21,7 @@ dbscout ends below all but SQL-Trail-7B and gains far less (+1.8 against +5 to +
 
 ## How it works
 
-```
-question + database schema
-  → the model writes SQL → a read-only database runs it → the rows go back to the model
-  → this repeats, up to 5 turns (6 in training)
-  → the model gives a final SQL
-  → graded: does it return the same rows as the correct SQL?
-```
+![How dbscout works: a question, its database schema and BIRD's hint, if any, go to Qwen3-4B, which thinks and writes a SQL query; a read-only database runs it with a 5 s limit and sends back the rows or the error, and this repeats up to 5 turns (6 in training) until the model gives its final SQL, graded on whether it returns the same rows as the correct SQL; in training only, each answer is scored (1 same rows, up to 0.5 near miss, 0 wrong rows or SQL error, −1 no final SQL) and, of 5 answers per question, those that scored above their group's average are made more likely (GRPO)](docs/img/how_it_works.svg)
 
 Training is multi-turn GRPO in SkyRL, on BIRD train plus Spider. More in [docs/report.md](docs/report.md#1-what-dbscout-is).
 
