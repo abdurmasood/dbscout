@@ -4,7 +4,7 @@ Qwen3-4B trained with multi-turn RL to answer questions about databases it has n
 
 ## Results
 
-Training took BIRD dev from 58.5% to 60.3%: +1.83 points (SE 0.82, paired by question). The same training with another seed scored 60.6%.
+Training took BIRD dev from 58.5% to 60.3% (+1.8 points). A second training run with the same recipe scored 60.6%, so the gain repeats (that model was not kept).
 
 ![BIRD dev questions answered right: untrained Qwen3-4B 58.5%, dbscout after training 60.3%](docs/img/bird_dev_before_after.svg)
 
