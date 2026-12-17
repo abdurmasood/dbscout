@@ -25,15 +25,21 @@ dbscout ends below all but SQL-Trail-7B and gains far less (+1.8 against +5 to +
 
 Training is multi-turn GRPO in SkyRL, on BIRD train plus Spider. More in [docs/report.md](docs/report.md#1-what-dbscout-is).
 
-## Quick start
+## Run it yourself
 
-Needs an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and about 33 GB of free disk.
+1. **Set up.** Installs the dependencies, downloads BIRD dev and the base Qwen3-4B (32 GB) and checks the grader. It does not test or train a model. Needs an Apple Silicon Mac, [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and about 33 GB of free disk.
+   ```sh
+   git clone https://github.com/abdurmasood/dbscout && cd dbscout && just setup
+   ```
+2. **Test a model on BIRD dev.** Runs the base Qwen3-4B on the Mac and grades its answers; `--model` takes another model. The trained model's weights are not published, so this tests the base model unless you train your own. On a Linux GPU it is faster: all 1,534 questions took 56 minutes on one RTX 4090 ([how](docs/setup.md#on-a-linux-gpu)).
+   ```sh
+   uv run dbscout eval --limit 2   # the first 2 questions
+   uv run dbscout eval             # all 1,534
+   ```
+3. **Train.** Needs 8 H100 GPUs on one rented machine; the saved model's run took about 4.4 hours and cost $156. Command and inputs: [setup.md](docs/setup.md#train).
 
-```sh
-git clone https://github.com/abdurmasood/dbscout && cd dbscout
-just setup
-```
+[Report](docs/report.md) · [Every run](docs/results.md) · [Full log](docs/lab-log.md) · [Setup details](docs/setup.md) · [Build plan](docs/implementation-plan.md)
 
-[Report](docs/report.md) · [Every run](docs/results.md) · [Setup details](docs/setup.md) · [Build plan](docs/implementation-plan.md)
+## Credits
 
-Built on [SkyRL](https://github.com/NovaSky-AI/SkyRL) (NovaSky-AI, Apache-2.0), the RL framework and `text2sql` environment dbscout trains and evaluates in. The agent's system prompt (`src/dbscout/data/skyrl_system_prompt.txt`) is copied unchanged from SkyRL's dataset [NovaSky-AI/SkyRL-SQL-653-data-newfmt](https://huggingface.co/datasets/NovaSky-AI/SkyRL-SQL-653-data-newfmt); see [its source note](src/dbscout/data/skyrl_system_prompt.SOURCE.md).
+Built on [SkyRL](https://github.com/NovaSky-AI/SkyRL) (NovaSky-AI, Apache-2.0), the RL framework and `text2sql` environment dbscout trains and evaluates in. The system prompt is copied unchanged from SkyRL's dataset [NovaSky-AI/SkyRL-SQL-653-data-newfmt](https://huggingface.co/datasets/NovaSky-AI/SkyRL-SQL-653-data-newfmt) ([source note](src/dbscout/data/skyrl_system_prompt.SOURCE.md)).
