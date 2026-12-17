@@ -13,16 +13,9 @@ What it learned ([how this was measured](docs/results.md#behaviour-check-what-rl
 - It now submits a query it already ran and saw rows from: 86% of answers, up from 76% (87% with the other seed). It almost never answers without running a query: 1% of questions, down from 11%.
 - It did not get better at fixing SQL errors or at retrying after empty results.
 
-Against published models (BIRD dev, %):
+Against published models:
 
-| System | Base model | Untrained | Trained |
-|---|---|---:|---:|
-| **dbscout** | Qwen3-4B | 58.5 | **60.3** |
-| MTIR-SQL | Qwen3-4B | 47.6 | 63.1 |
-| SQL-R1-7B | Qwen2.5-Coder-7B | 58.2 | 63.7 |
-| Reasoning-SQL-7B | Qwen2.5-Coder-7B | 58.73 | 64.01 |
-| OmniSQL-7B | Qwen2.5-Coder-7B-Instruct | 50.9 | 63.9 |
-| SQL-Trail-7B | Qwen2.5-Coder-7B-Instruct | 50.9 | 60.1 |
+![BIRD dev before and after training: dbscout 58.5 to 60.3; MTIR-SQL 47.6 to 63.1; SQL-R1-7B 58.2 to 63.7; Reasoning-SQL-7B 58.73 to 64.01; OmniSQL-7B 50.9 to 63.9; SQL-Trail-7B 50.9 to 60.1](docs/img/readme_vs_published.svg)
 
 dbscout ends below all but SQL-Trail-7B and gains far less (+1.8 against +5 to +16), though prompts and decoding differ between papers ([sources](docs/report.md#5-how-it-compares-to-published-work)).
 
