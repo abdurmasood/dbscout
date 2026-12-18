@@ -7,7 +7,7 @@ TL;DR
 - What did not work: changing the training questions three times (once with a partial-credit reward), then repeating questions. Those four runs left BIRD dev at 58.0% to 58.6%.
 - With no training, a majority vote over 5 base-model answers also gives 60.6% (+2.15, SE 0.62), at 5 times the compute.
 
-![BIRD dev answer accuracy by training run, against base Qwen3-4B at 58.5%: 359 SkyRL-SQL-653 questions 58.4%; BIRD train, 8,318 questions 58.0%; 2,487 screened BIRD train questions with partial credit 58.2%; 650 of those repeated 58.6%; BIRD train plus Spider 60.6% with seed 42 and 60.3% with seed 9, the saved model](img/bird_dev_by_run.svg)
+![BIRD dev answer accuracy by training run, against base Qwen3-4B at 58.5%: 359 SkyRL-SQL-653 questions 58.4%; BIRD train, 8,318 questions 58.0%; 2,487 screened BIRD train questions with partial credit 58.2%; 650 of those repeated 58.6%; BIRD train plus Spider 60.6% for the second training run and 60.3% for dbscout](img/bird_dev_by_run.svg)
 
 The chart shows the six training runs; screens, checks and baselines are below.
 

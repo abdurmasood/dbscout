@@ -3,6 +3,7 @@ name = "dbscout"
 version = "0.1.0"
 description = "A small agent that explores a database with SQL before answering questions about it."
 readme = "README.md"
+license = "Apache-2.0"
 authors = [
     { name = "Abdur Rafey Masood", email = "34139475+abdurmasood@users.noreply.github.com" }
 ]

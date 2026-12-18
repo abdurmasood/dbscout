@@ -109,10 +109,14 @@ def plot_vs_published(path: Path) -> None:
         axes.scatter([start], [row], s=marker_size, facecolors="none", edgecolors=color)
         axes.scatter([trained], [row], s=marker_size, color=color, zorder=3)
         label_style = {"color": color, "fontsize": FONT_SIZE, "va": "center"}
-        axes.text(start - 0.45, row, f"{start:g}", ha="right", **label_style)
+        axes.text(start - 0.45, row, f"{start:.1f}", ha="right", **label_style)
         gain = trained - start
         axes.text(
-            trained + 0.45, row, f"{trained:g}  (+{gain:.1f})", ha="left", **label_style
+            trained + 0.45,
+            row,
+            f"{trained:.1f}  (+{gain:.1f})",
+            ha="left",
+            **label_style,
         )
 
     axes.set_yticks(rows, [f"{name}\n{base}" for name, base, _, _ in VS_PUBLISHED])
