@@ -22,10 +22,10 @@ just setup
 
 ## Test the trained model
 
-The saved model is on Hugging Face: [`abdurrafeymasood/dbscout`](https://huggingface.co/abdurrafeymasood/dbscout). After `just setup`:
+The saved model is on Hugging Face: [`abdurmasood/dbscout`](https://huggingface.co/abdurmasood/dbscout). After `just setup`:
 
 ```sh
-uv run dbscout eval --model abdurrafeymasood/dbscout --limit 2   # the first 2 questions
+uv run dbscout eval --model abdurmasood/dbscout --limit 2   # the first 2 questions
 ```
 
 The first run downloads its weights into the Hugging Face cache: float32, one 17.6 GB file, so it needs that much more free disk. Drop `--limit 2` to score all 1,534 questions.

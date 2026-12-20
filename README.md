@@ -33,11 +33,11 @@ Training is multi-turn Group Relative Policy Optimization (GRPO) in SkyRL, on BI
    ```sh
    git clone https://github.com/abdurmasood/dbscout && cd dbscout && just setup
    ```
-2. **Test a model on BIRD dev.** Runs the base Qwen3-4B on the Mac and grades its answers; `--model` takes another model, such as the trained one, [published on Hugging Face](https://huggingface.co/abdurrafeymasood/dbscout) (17.6 GB, downloaded on its first run). On a Linux GPU it is faster: all 1,534 questions took 56 minutes on one RTX 4090 ([how](docs/setup.md#on-a-linux-gpu)).
+2. **Test a model on BIRD dev.** Runs the base Qwen3-4B on the Mac and grades its answers; `--model` takes another model, such as the trained one, [published on Hugging Face](https://huggingface.co/abdurmasood/dbscout) (17.6 GB, downloaded on its first run). On a Linux GPU it is faster: all 1,534 questions took 56 minutes on one RTX 4090 ([how](docs/setup.md#on-a-linux-gpu)).
    ```sh
    uv run dbscout eval --limit 2   # the first 2 questions
    uv run dbscout eval             # all 1,534
-   uv run dbscout eval --model abdurrafeymasood/dbscout --limit 2   # the trained model
+   uv run dbscout eval --model abdurmasood/dbscout --limit 2   # the trained model
    ```
 3. **Train.** Needs 8 H100 GPUs on one rented machine; the saved model's run took about 4.4 hours and cost $156. Command and inputs: [setup.md](docs/setup.md#train).
 

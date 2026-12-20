@@ -3,7 +3,7 @@
 TL;DR
 
 - Base Qwen3-4B answers 58.5% of BIRD dev. The saved model answers 60.3%: +1.83 points (SE 0.82, the standard error). The same training with another seed gave 60.6%.
-- What made the difference: more databases (and more questions). Adding screened Spider questions from 135 databases to BIRD train's 58 was the first change that moved BIRD dev.
+- What changed in the two trainings that worked: more databases (screened Spider questions from 135 databases added to BIRD train's 58; 650 to 3,505 questions) and longer training (70 steps instead of 30). These runs do not show which change mattered.
 - What did not work: changing the training questions three times (once with a partial-credit reward), then repeating questions. Those four runs left BIRD dev at 58.0% to 58.6%.
 - With no training, a majority vote over 5 base-model answers also gives 60.6% (+2.15, SE 0.62), at 5 times the compute.
 
