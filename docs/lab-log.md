@@ -2,6 +2,45 @@ Full record of every run. The short version is [results.md](results.md).
 
 # Results
 
+## P2 SQaLe-2 screen: base Qwen3-4B on 498 SQaLe-2 questions, one per database, 5 samples each
+
+_Draft. Run 2026-12-20 on RunPod: one RTX 4090 pod (secure cloud, $0.89/h, `dbscout-sqale2-screen`, id `2e4v4ngiyfvgzb`), 05:43–07:08 UTC (10:43 am–12:08 pm PKT), 84 min; the balance fell $1.24. The pod was then terminated. Commit `3e7cae7`, clean in the manifest. Run folder: `runs/sqale2-screen-20261220/` (gitignored). Kept questions: `~/data/sqale2/sqale2_sample500_learnable.parquet` (189 rows, sha256 `61a98e97…`)._
+
+Should dbscout train on SQaLe-2? [SQaLe-2](https://huggingface.co/datasets/trl-lab/SQaLe-2-text-to-SQL-Queries) (trl-lab, MIT) has 177,377 questions on 9,259 databases whose rows an LLM generated. The rule set beforehand: train on it if 15% or more of its questions are learnable (their 5 samples score differently under gym v1). Below that, stay with real-data sets.
+
+**Data.** The databases come as DDL plus JSON rows in parquet, 160 row groups of about 57 databases each (3.85 GB for train). `scripts/train/fetch_sqale2.py` drew 10 row groups (seed 20261220) and downloaded only those (552 databases, 246 MB) and the train questions without their 7 rephrasings (80 MB). Each row group spreads over the whole schema-id range. `scripts/train/build_sqale2_screen.py` built the databases as SQLite with the SQaLe library's own rules (`dbscout.data.sqale`, standard library only) in SkyRL's synsql layout, so the eval and the gym run unchanged. It picked one question per database with a usable `verbose` phrasing (seeded), drew 500 databases, and ran each correct SQL as the grader does (30 s limit). Only the train split was used; SQaLe's test split stays clean.
+
+| Check on the 500 drawn questions | Count |
+|---|---:|
+| Databases like BIRD dev's 11 or the 10 held-out (Spider's Jaccard rule, or half of a reference's table and column names inside) | 0 excluded |
+| Correct SQL errors | 0 |
+| Correct SQL times out at 30 s | 0 |
+| Correct SQL returns no rows | 2 (1 kept and flagged, 1 also date-dependent) |
+| Correct SQL reads today's date (dropped) | 2 |
+| Stored SQaLe result reproduced | 499 |
+| Median rows per table (59,312 tables, 3,170 empty) | 65 |
+| Median tables per database | 110.5 |
+
+**Prompt.** With the whole schema, as the Spider and BIRD prompts have, the median prompt is 18,310 tokens (p90 35,313, max 67,097). Only 64 of 500 fit SkyRL's 6,000-token limit, and some exceed vLLM's 40,960. So each prompt holds only the question's `relevant_tables`: the subschema SQaLe generated the question from, a median of 5 tables. The whole database stays queryable. Prompts then have a median of 1,488 tokens, and 499 of 500 fit (one has 7,008). Everything else is the Spider pilot's: same system prompt, 6 turns, 5 samples, temperature 0.6, top-p 0.95, 3,000 tokens a turn, 32 in flight. The manifest differs from the pilot's only in commit and question file.
+
+**`relevant_tables` hints at the answer.** The correct SQL reads a median of 2 tables (SQLite's authorizer). `relevant_tables` holds every one of them in 497 of 500 questions, and exactly them in 78 (15.6%). So the prompt narrows about 110 tables to about 5 that include the answer's. BIRD dev's prompts hold the whole database. In this sample the hint does not change the kept share: 29 of 78 (37.2%) where `relevant_tables` is exactly the answer's tables, 160 of 420 (38.1%) where it has extra tables. A whole-schema prompt was not measured and would likely make more questions all-wrong.
+
+| 5 samples under gym v1 | Questions | Share | Spider pilot | Spider full | BIRD screen |
+|---|---:|---:|---:|---:|---:|
+| All 5 exact right (1.0) | 240 | 48.2% | 68.2% | 69.9% | 48.5% |
+| All 5 score 0 | 38 | 7.6% | 4.2% | 3.5% | 16.8% |
+| All 5 tied at one partial score | 31 | 6.2% | 7.5% | 8.0% | 4.7% |
+| All 5 −1 | 0 | 0.0% | 0.0% | 0.0% | 0.0% |
+| **1–4 exact right** | **114** | 22.9% | 18.0% | 15.4% | 21.9% |
+| **0 exact right, differing partial credit** | **75** | 15.1% | 2.0% | 3.2% | 8.0% |
+| **Kept** | **189** | **38.0%** | **20.0%** | **18.5%** | **29.9%** |
+
+38.0% kept (95% interval 33.7–42.2%) clears the 15% bar, and so does the strict count of 1–4 exact right alone (22.9%). Projected to all 177,377 questions, that is about 67,300 learnable questions (59,800–74,900); to the 169,277 train questions, about 64,200. Partial credit keeps far more questions here than on Spider or BIRD (15.1%): 552 of 2,490 attempts are near misses, which share rows with the correct answer after aligning columns. Kept by difficulty: simple 22.5%, moderate 40.0%, hard 59.8%. Under skyrl-gym's scores, 144 questions are mixed (28.9%). The one kept question whose correct SQL returns no rows (index 207) scored 1, 1, 0, 1, 1: any empty answer counts as right there.
+
+Over all 2,490 attempts: answer correct 59.4% (BIRD train 60.6%, Spider 79.0%), format OK 97.8% (56 attempts fail it; no question failed all 5), 1.27 queries and 2.27 turns per attempt. Gym v1 outcomes: 1,476 exact, 552 near miss, 166 no rows, 165 wrong rows, 78 SQL error, 39 no answer, 14 bad format; mean reward +0.624. 17 attempts mention a timeout. Replay found 0 observation mismatches and 0 SkyRL reward differences.
+
+**Time and cost.** Setup took 6 min, including 1 min waiting for the 227 MB database upload. The 2,490 attempts took 77 min with 32 in flight (1.9 s each; median 41 s per attempt), about twice the Spider pilot's 0.9 s. The pod ran 84 min for $1.24, against an estimate of $1.2–1.6. No pod idled: the log's last line is `EXIT`, and the pod was terminated a minute after it.
+
 ## Behaviour check: what RL changed in how the model answers
 
 _Run 2026-12-17 on the Mac, $0: it reads the saved BIRD dev episodes of three runs and runs no model or SQL. Script: [`scripts/eval/rl_behaviours.py`](../scripts/eval/rl_behaviours.py). Output folder: `runs/rl-behaviours-20261217/` (gitignored)._
